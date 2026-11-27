@@ -1702,9 +1702,10 @@ conventions of ``SymopNumbering``:
 of a convention.
 The mmCIF and PDB writers use the ``PDB`` numbering by default
 (see ``symop_numbering`` in ``MmcifOutputGroups`` and ``PdbWriteOptions``).
-For crystal structures, the PDB writer also writes REMARK 290 with the
-operations that the symmetry codes refer to; it replaces REMARK 290
-from the input.
+For crystal structures, the writers also write the list of operations
+that the symmetry codes refer to: REMARK 290 in the PDB format (it replaces
+REMARK 290 from the input) and ``_symmetry_equiv`` in mmCIF (a list from
+the input is replaced when ``_struct_conn`` is written).
 
 The vast majority of connections is intramolecular, so usually you get 1_555:
 
