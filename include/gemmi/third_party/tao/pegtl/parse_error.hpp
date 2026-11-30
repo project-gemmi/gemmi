@@ -14,7 +14,7 @@ namespace tao
 {
    namespace TAO_PEGTL_NAMESPACE
    {
-      struct parse_error
+      struct TAO_PEGTL_DEFAULT_VISIBILITY parse_error
          : public std::runtime_error
       {
          parse_error( const std::string& msg, std::vector< position >&& in_positions )
