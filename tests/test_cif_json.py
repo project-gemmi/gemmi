@@ -95,5 +95,15 @@ class TestMmjson(unittest.TestCase):
         doc = cif.read_mmjson_string(b'{"data_1PFE":{"entry":{"id":["1ABC"]}}}')
         self.assertEqual(doc[0].find_value('_entry.id'), '1ABC')
 
+    def test_array_values(self):
+        # mmJSON from PDBj can have arrays as values (e.g. int-range)
+        doc = cif.read_mmjson_string(
+            b'{"data_X":{"cat":{"range":[[1,5]],'
+            b'"acc":[["P12345","Q67890","R11111"]]}}}')
+        block = doc.sole_block()
+        self.assertEqual(block.find_value('_cat.range'), "'1 5'")
+        self.assertEqual(block.find_value('_cat.acc'),
+                         "'P12345 Q67890 R11111'")
+
 if __name__ == '__main__':
     unittest.main()
