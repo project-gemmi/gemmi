@@ -891,6 +891,18 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
             self._bond_type(cc, 'N26', 'O28'), gemmi.BondType.Double
         )
 
+    def test_adj_precharged_nitro_group_ne5(self):
+        """The 2026 CCD representation already charges O28, not O27."""
+        cc = self._load_ccd("NE5-ccd-2026")
+        for step in range(2):
+            self.assertAlmostEqual(self._charge_of(cc, "N26"), 1.0, places=1)
+            self.assertAlmostEqual(self._charge_of(cc, "O27"), 0.0, places=1)
+            self.assertAlmostEqual(self._charge_of(cc, "O28"), -1.0, places=1)
+            self.assertEqual(self._bond_type(cc, "N26", "O27"), gemmi.BondType.Double)
+            self.assertEqual(self._bond_type(cc, "N26", "O28"), gemmi.BondType.Single)
+            if step == 0:
+                cc.apply_chemical_adjustments()
+
     def test_adj_hexafluorophosphate_a9j(self):
         """A9J: PF6 gets an H added (P1-H bond)."""
         cc = self._load_ccd('A9J')
@@ -966,6 +978,17 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
                            'O14', 'O19']
         for o_id in charged_oxygens:
             self.assertAlmostEqual(self._charge_of(cc, o_id), -1.0, places=1)
+
+    def test_adj_precharged_oxide_h1t(self):
+        """The 2026 CCD entry has already charged all of its oxygens."""
+        cc = self._load_ccd("H1T-ccd-2026")
+        for step in range(2):
+            self.assertEqual(len(cc.atoms), 27)
+            for atom in cc.atoms:
+                expected_charge = -2.0 if atom.el.name == "O" else 0.0
+                self.assertAlmostEqual(atom.charge, expected_charge, places=1)
+            if step == 0:
+                cc.apply_chemical_adjustments()
 
     def test_adj_terminal_amine_lys(self):
         """LYS: terminal_amine protonates N and NZ, terminal_carboxylate
