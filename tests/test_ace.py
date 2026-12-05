@@ -879,7 +879,7 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
             self.assertAlmostEqual(self._charge_of(cc, o_id), -1.0, places=1)
 
     def test_adj_nitro_group_ne5(self):
-        """NE5: nitro group N26(=O27)(=O28) → N26(+1)(-O27)(-1)(=O28)."""
+        """Older pinned NE5: exercise charging and reducing one nitro bond."""
         cc = self._load_ccd('NE5')
         cc.apply_chemical_adjustments()
         self.assertAlmostEqual(self._charge_of(cc, 'N26'), 1.0, places=1)
@@ -893,7 +893,7 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
 
     def test_adj_precharged_nitro_group_ne5(self):
         """The 2026 CCD representation already charges O28, not O27."""
-        cc = self._load_ccd("NE5-ccd-2026")
+        cc = self._load_ccd('NE5-ccd-2026')
         for step in range(2):
             self.assertAlmostEqual(self._charge_of(cc, "N26"), 1.0, places=1)
             self.assertAlmostEqual(self._charge_of(cc, "O27"), 0.0, places=1)
@@ -967,7 +967,7 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
         self.assertAlmostEqual(self._charge_of(cc, 'N3'), 1.0, places=1)
 
     def test_adj_single_bond_oxide_h1t(self):
-        """H1T: single_bond_oxide charges terminal single-bonded oxygens -1.
+        """Older pinned H1T: single_bond_oxide charges terminal oxygens -1.
         H1T is a vanadate compound — 14 terminal oxygens get charge -1.
         CCP4 reference additionally charges 6 bridging oxygens to -2."""
         cc = self._load_ccd('H1T')
@@ -981,9 +981,12 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
 
     def test_adj_precharged_oxide_h1t(self):
         """The 2026 CCD entry has already charged all of its oxygens."""
-        cc = self._load_ccd("H1T-ccd-2026")
+        cc = self._load_ccd('H1T-ccd-2026')
         for step in range(2):
             self.assertEqual(len(cc.atoms), 27)
+            self.assertEqual(
+                self._bond_type(cc, 'V06', 'O20'), gemmi.BondType.Double
+            )
             for atom in cc.atoms:
                 expected_charge = -2.0 if atom.el.name == "O" else 0.0
                 self.assertAlmostEqual(atom.charge, expected_charge, places=1)
