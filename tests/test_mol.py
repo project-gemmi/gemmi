@@ -1042,7 +1042,8 @@ class TestMol(unittest.TestCase):
             'pdbx_ordinal': ['1', '2']})
         again = gemmi.make_structure_from_block(block)
         self.assertEqual([s for s in again.make_pdb_string().splitlines()
-                          if s.startswith('SEQADV')], [r.ljust(80) for r in rows])
+                          if s.startswith('SEQADV')],
+                         [rows[0].upper().ljust(80), rows[1].ljust(80)])
 
     def test_struct_ref_seq_dif_to_pdb(self):
         # Deliberately distinct author, label and database positions.
@@ -1064,7 +1065,7 @@ _struct_ref_seq_dif.pdbx_ordinal 8
         block = gemmi.cif.read_string(text)[0]
         st = pickle.loads(pickle.dumps(gemmi.make_structure_from_block(block)))
         rows = [s for s in st.make_pdb_string().splitlines() if s.startswith('SEQADV')]
-        expected = 'SEQADV Z9ZZ X04 R   42J TEST T00000002 X05   -10 Second note'
+        expected = 'SEQADV Z9ZZ X04 R   42J TEST T00000002 X05   -10 SECOND NOTE'
         self.assertEqual(rows, [expected.ljust(80)])
         cat = '_struct_ref_seq_dif.'
         self.assertEqual(st.make_mmcif_block().get_mmcif_category(cat),
@@ -1096,13 +1097,16 @@ TER
             self.assertEqual(list(out.find_values(child)), ['link7'])
 
     def test_seqadv_field_limits(self):
+        # An overlong comment is truncated, not an error (MODRES behaves the
+        # same way), and a comment that does not fit is upper-cased.
         block = gemmi.cif.read_string('''data_test
 _struct_ref_seq_dif.align_id ?
 _struct_ref_seq_dif.details 'Too long for a PDB comment'
 ''')[0]
         st = gemmi.make_structure_from_block(block)
-        with self.assertRaisesRegex(RuntimeError, 'SEQADV comment'):
-            st.make_pdb_string()
+        rows = [s for s in st.make_pdb_string().splitlines() if s.startswith('SEQADV')]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][49:70], 'TOO LONG FOR A PDB CO')
         opt = gemmi.PdbWriteOptions()
         opt.seqres_records = False
         self.assertNotIn('SEQADV', st.make_pdb_string(opt))
@@ -1112,6 +1116,87 @@ _struct_ref_seq_dif.details 'Too long for a PDB comment'
         st.seqadv = []
         st.update_mmcif_block(block)
         self.assertFalse(block.find_mmcif_category('_struct_ref_seq_dif.'))
+
+    def test_seqadv_unrepresentable_row_skipped(self):
+        # A chain name wider than the fixed columns would name a different
+        # residue if truncated, so the row is omitted (with a REMARK 5) while
+        # the rest of the file is still written. Only mmCIF input can produce
+        # such a row: the PDB reader itself stops at two columns.
+        block = gemmi.cif.read_string('''data_test
+loop_
+_struct_ref_seq_dif.align_id
+_struct_ref_seq_dif.pdbx_pdb_id_code
+_struct_ref_seq_dif.mon_id
+_struct_ref_seq_dif.pdbx_pdb_strand_id
+_struct_ref_seq_dif.pdbx_auth_seq_num
+_struct_ref_seq_dif.pdbx_seq_db_name
+_struct_ref_seq_dif.pdbx_seq_db_accession_code
+_struct_ref_seq_dif.details
+_struct_ref_seq_dif.pdbx_ordinal
+? Z9ZZ X01 Q     10 TEST T00000001 'note A' 1
+? Z9ZZ X03 QLONG 10 TEST T00000001 'note B' 2
+''')[0]
+        st = gemmi.make_structure_from_block(block)
+        pdb = st.make_pdb_string()
+        out = [s for s in pdb.splitlines() if s.startswith('SEQADV')]
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0][:22], 'SEQADV Z9ZZ X01 Q   10')
+        self.assertIn('REMARK   5 1 SEQADV RECORD', pdb)
+
+    def test_seqadv_rename_sync(self):
+        # rename_chain/rename_residues keep SEQADV in sync; shorten_ccd_codes()
+        # renames through rename_residues(), so SEQADV residue names follow.
+        def row(mon, chain, auth, db_mon, db_seq, comment):
+            line = [" "] * 80
+            def put(pos, text, width):
+                for k, ch in enumerate(text[:width]):
+                    line[pos + k] = ch
+            put(0, "SEQADV", 6)       # record name
+            put(7, "Z9ZZ", 4)          # entry id
+            put(12, mon, 3)            # residue name
+            put(15, chain.ljust(2), 2) # chain
+            put(18, auth.rjust(4), 4)  # author sequence number
+            put(24, "TEST", 4)         # database
+            put(29, "T00000001", 9)    # accession
+            put(39, db_mon, 3)         # database residue
+            put(43, db_seq.rjust(5), 5)
+            put(49, comment, 21)       # comment
+            return "".join(line).rstrip()
+
+        rows = (row("X01", "Q", "10", "X02", "0", "note A"),
+                row("X02", "R", "11", "X03", "0", "note B"))
+        st = gemmi.read_pdb_string("\n".join(rows) + "\n")
+        self.assertEqual([a.chain_name for a in st.seqadv], ["Q", "R"])
+        self.assertEqual([a.mon_id for a in st.seqadv], ["X01", "X02"])
+        st.rename_chain("Q", "W")
+        st.rename_residues("X02", "NCY")
+        self.assertEqual([a.chain_name for a in st.seqadv], ["W", "R"])
+        self.assertEqual([a.mon_id for a in st.seqadv], ["X01", "NCY"])
+        out = [s for s in st.make_pdb_string().splitlines()
+               if s.startswith("SEQADV")]
+        self.assertEqual(len(out), 2)
+        # Chain and residue renames reached the written record, and the
+        # comment is upper-cased like MODRES. A one-character chain is
+        # right-aligned in its two columns, as in tests/1orc.pdb.
+        self.assertEqual(out[0][15:17], " W")
+        self.assertEqual(out[1][12:15], "NCY")
+        self.assertEqual(out[0][49:70], "NOTE A".ljust(21))
+        self.assertEqual(out[1][49:70], "NOTE B".ljust(21))
+
+    def test_seqadv_1orc_1pfe_roundtrip(self):
+        # The reviewer's round-trip cases: 1orc SEQADV lines (with insertion
+        # codes) and 1pfe _struct_ref_seq_dif rows must survive unchanged.
+        st = gemmi.read_structure(full_path('1orc.pdb'))
+        rows = [s.rstrip() for s in st.make_pdb_string().splitlines()
+                if s.startswith('SEQADV')]
+        with open(full_path('1orc.pdb')) as f:
+            expected = [l.rstrip() for l in f if l.startswith('SEQADV')]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows, expected)
+        st = gemmi.read_structure(full_path('1pfe.cif.gz'))
+        doc = st.make_mmcif_document().as_string()
+        self.assertIn('2 1PFE N2C B 3 ? NOR NOR01126 NCY 3 MICROHETEROGENEITY 3 1', doc)
+        self.assertIn('2 1PFE NCY B 7 ? NOR NOR01126 N2C 7 MICROHETEROGENEITY 7 2', doc)
 
     def test_no_seqadv(self):
         st = gemmi.read_pdb_string('END\n')
