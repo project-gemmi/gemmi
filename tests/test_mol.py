@@ -553,6 +553,18 @@ class TestMol(unittest.TestCase):
         self.assertEqual(block.get_mmcif_category('_struct_site_gen')[
                          'site_id'][:3], ['AC1', 'AC1', 'AC1'])
 
+    def test_struct_site_any_block_size(self):
+        # _struct_site rows must not depend on the number of items
+        # already in the block (vector re-allocation).
+        st = gemmi.read_structure(full_path('5i55.cif'))
+        groups = gemmi.MmcifOutputGroups(False, struct_site=True)
+        for n in range(70):
+            text = 'data_x\n' + ''.join('_dummy%d.a 1\n' % i for i in range(n))
+            block = gemmi.cif.read_string(text)[0]
+            st.update_mmcif_block(block, groups)
+            self.assertEqual(list(block.find_values('_struct_site.id')),
+                             ['AC1', 'AC2'], msg='%d items in block' % n)
+
     def test_struct_site_in_5i55(self):
         st = gemmi.read_structure(full_path('5i55.cif'))
         self.assertEqual([site.name for site in st.sites], ['AC1', 'AC2'])
