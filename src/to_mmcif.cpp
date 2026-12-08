@@ -506,6 +506,7 @@ void write_cispeps(const Structure& st, cif::Block& block) {
 }
 
 void write_struct_sites(const Structure& st, cif::Block& block) {
+  block.items.reserve(block.items.size() + 2); // avoid re-allocation
   cif::Loop& site_loop = block.init_mmcif_loop("_struct_site.",
       {"id", "pdbx_evidence_code", "pdbx_auth_asym_id",
        "pdbx_auth_comp_id", "pdbx_auth_seq_id", "pdbx_auth_ins_code",
