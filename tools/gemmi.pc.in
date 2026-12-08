@@ -1,13 +1,12 @@
-prefix=@CMAKE_INSTALL_PREFIX@
+prefix=@GEMMI_PC_PREFIX@
 exec_prefix=${prefix}
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
-libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=@GEMMI_PC_INCLUDEDIR@
+libdir=@GEMMI_PC_LIBDIR@
 
 Name: gemmi
 Description: Macromolecular crystallography library
 URL: https://gemmi.readthedocs.io/
 Version: @GEMMI_VERSION_PC@
-Requires: zlib
 @GEMMI_PC_REQUIRES_PRIVATE@
 Libs: -L${libdir} -lgemmi_cpp
-Cflags: -I${includedir}
+Cflags: -I${includedir}@GEMMI_PC_CFLAGS@
