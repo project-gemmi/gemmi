@@ -369,8 +369,6 @@ struct GEMMI_DLL AcedrgTables {
 
   // Insert one parsed bond-table row into the bond index containers,
   // using the same compound-key construction as load_bond_tables().
-  // key_buf and hybr_buf are scratch buffers that the caller can hoist
-  // out of its loop to avoid per-row allocations.
   void insert_bond_row(int ha1, int ha2,
                        const std::string& hybr_comb,
                        const std::string& in_ring,
@@ -383,9 +381,7 @@ struct GEMMI_DLL AcedrgTables {
                        const std::string& a1_type_f,
                        const std::string& a2_type_f,
                        const CodStats& vs,
-                       const CodStats& vs1d,
-                       std::string& key_buf,
-                       std::string& hybr_buf);
+                       const CodStats& vs1d);
 
   // Insert one parsed angle-table row into the angle index containers.
   // v/s/c carry the six per-level value/sigma/count columns of the row.
@@ -405,10 +401,14 @@ struct GEMMI_DLL AcedrgTables {
                         const std::string& a3_type,
                         const double v[6],
                         const double s[6],
-                        const int    c[6],
-                        std::string& key_buf);
+                        const int    c[6]);
 
  private:
+  // Scratch buffers for the compound keys built in insert_bond_row() and
+  // insert_angle_row(), kept to avoid per-row allocations.
+  std::string key_buf_;
+  std::string hybr_buf_;
+
   void compute_hash(CodAtomInfo& atom) const;
 
   // Bond search helpers

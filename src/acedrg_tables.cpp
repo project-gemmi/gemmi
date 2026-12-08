@@ -795,9 +795,8 @@ void AcedrgTables::insert_bond_row(int ha1, int ha2,
                                    const std::string& a1_type_f,
                                    const std::string& a2_type_f,
                                    const CodStats& vs,
-                                   const CodStats& vs1d,
-                                   std::string& key_buf,
-                                   std::string& hybr_buf) {
+                                   const CodStats& vs1d) {
+  std::string& key_buf = key_buf_;
   // Construct compound keys for flat lookup structures
   key_buf.clear();
   cat_to(key_buf, ha1, '|', ha2, '|', hybr_comb, '|', in_ring);
@@ -820,16 +819,15 @@ void AcedrgTables::insert_bond_row(int ha1, int ha2,
   // Populate 2D structure (4-component key + 4 inner levels)
   bond_idx_2d_[key_buf][a1_nb2][a2_nb2][a1_nb][a2_nb].push_back(vs);
 
-  hybr_buf.clear();
-  cat_to(hybr_buf, ha1, '|', ha2, '|', hybr_comb);
-  bond_2d_hybr_keys_.insert(hybr_buf);
+  hybr_buf_.clear();
+  cat_to(hybr_buf_, ha1, '|', ha2, '|', hybr_comb);
+  bond_2d_hybr_keys_.insert(hybr_buf_);
 }
 
 void AcedrgTables::load_bond_tables(const std::string& dir) {
   // Load each bond table file referenced in the index
   std::set<int> loaded_files;
   int n_files = 0, n_lines = 0;
-  std::string key_buf, hybr_buf;
 
   for (const auto& fi_kv : bond_file_index_) {
     {
@@ -887,7 +885,7 @@ void AcedrgTables::load_bond_tables(const std::string& dir) {
         insert_bond_row(ha1, ha2, hybr_comb, in_ring,
                         a1_nb2, a2_nb2, a1_nb, a2_nb,
                         a1_type_m, a2_type_m, a1_type_f, a2_type_f,
-                        vs, vs1d, key_buf, hybr_buf);
+                        vs, vs1d);
 
         // Levels 9-11 are populated from allOrgBondsHRS.table in load_bond_hrs().
       }
@@ -913,8 +911,8 @@ void AcedrgTables::insert_angle_row(int ha1, int ha2, int ha3,
                                     const std::string& a3_type,
                                     const double v[6],
                                     const double s[6],
-                                    const int    c[6],
-                                    std::string& key_buf) {
+                                    const int    c[6]) {
+  std::string& key_buf = key_buf_;
   // Populate structures at each level with corresponding pre-computed values.
   // AceDRG keeps only the first entry for each key (no aggregation).
   auto insert_first = [](AngleIdx1D& m, const std::string& k,
@@ -949,7 +947,6 @@ void AcedrgTables::load_angle_tables(const std::string& dir) {
   // Load all numbered angle table files from allOrgAngleTables.
   // We intentionally ignore angle_idx.table and read full angle statistics.
   int n_files = 0, n_lines = 0;
-  std::string key_buf;
 
   for (int file_num : list_numeric_table_ids(dir)) {
     std::string path = cat(dir, '/', file_num, ".table");
@@ -1016,7 +1013,7 @@ void AcedrgTables::load_angle_tables(const std::string& dir) {
       insert_angle_row(ha1, ha2, ha3, value_key, a1_root, a2_root, a3_root,
                        a1_nb2, a2_nb2, a3_nb2, a1_nb, a2_nb, a3_nb,
                        a1_type, a2_type, a3_type,
-                       values, sigmas, counts, key_buf);
+                       values, sigmas, counts);
 
       // Level 6D: hash only (leave empty for 34-column data)
     }
