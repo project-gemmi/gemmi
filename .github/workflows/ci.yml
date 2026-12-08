@@ -144,6 +144,12 @@ jobs:
         sudo make install
         python3 -m unittest discover -v -s ../tests/
         strip --strip-unneeded ./gemmi ./py/gemmi/gemmi_ext.cpython*.so
+    - name: check gemmi.pc
+      run: |
+        pkg-config --cflags --libs gemmi
+        printf '#include <gemmi/mmread_gz.hpp>\nint main(int, char** argv) {\n  return gemmi::read_structure_gz(argv[1]).models.empty();\n}\n' > pc_smoke.cpp
+        g++ pc_smoke.cpp $(pkg-config --cflags --libs gemmi) -o pc_smoke
+        LD_LIBRARY_PATH=$(pkg-config --variable=libdir gemmi) ./pc_smoke tests/1pfe.cif.gz
     - name: run doctest
       run: |
         export PYTHONPATH=$PWD/build

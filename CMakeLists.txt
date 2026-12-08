@@ -586,6 +586,43 @@ write_basic_package_version_file(gemmi-config-version.cmake
                                  VERSION ${PROJECT_VERSION}
                                  COMPATIBILITY AnyNewerVersion)
 
+# pkg-config - for autotools, meson, bazel, and plain-Makefile consumers.
+# Strip a "-dev" / "+build" tail off the version because pkg-config rejects
+# non-numeric characters per its spec.
+string(REGEX REPLACE "[-+].*$" "" GEMMI_VERSION_PC "${PROJECT_VERSION}")
+# Relocatable: prefix is derived from the location of gemmi.pc, unless
+# the install directories are given as absolute paths.
+if (IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}" OR IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(GEMMI_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
+  set(GEMMI_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+  set(GEMMI_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
+else()
+  file(RELATIVE_PATH GEMMI_PC_UP "/p/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/p")
+  string(REGEX REPLACE "/$" "" GEMMI_PC_UP "${GEMMI_PC_UP}")
+  set(GEMMI_PC_PREFIX "\${pcfiledir}/${GEMMI_PC_UP}")
+  set(GEMMI_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+  set(GEMMI_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+# zlib is linked PRIVATE: a shared libgemmi_cpp needs nothing from it at
+# consumer link time, and the internal or fetched (static) zlib is compiled
+# into libgemmi_cpp. Only a static libgemmi_cpp built against an external
+# zlib or zlib-ng needs it (pkg-config --static).
+set(GEMMI_PC_REQUIRES_PRIVATE "")
+if (NOT BUILD_SHARED_LIBS AND NOT FETCH_ZLIB_NG)
+  if (ZLIB_NG_FOUND)
+    set(GEMMI_PC_REQUIRES_PRIVATE "Requires.private: zlib-ng")
+  elseif (ZLIB_FOUND)
+    set(GEMMI_PC_REQUIRES_PRIVATE "Requires.private: zlib")
+  endif()
+endif()
+# same as the PUBLIC compile definition of gemmi_cpp (dllimport on Windows)
+set(GEMMI_PC_CFLAGS "")
+if (BUILD_SHARED_LIBS)
+  set(GEMMI_PC_CFLAGS " -DGEMMI_SHARED")
+endif()
+configure_file(tools/gemmi.pc.in
+               "${CMAKE_CURRENT_BINARY_DIR}/gemmi.pc" @ONLY)
+
 if (BUILD_GEMMI_PROGRAM)
   # Is it useful to have the program location in gemmi-targets.cmake?
   install(TARGETS gemmi_prog EXPORT GemmiTargets)
@@ -601,6 +638,8 @@ if (INSTALL_DEV_FILES)
           "${CMAKE_CURRENT_BINARY_DIR}/gemmi-config.cmake"
           "${CMAKE_CURRENT_BINARY_DIR}/gemmi-config-version.cmake"
           DESTINATION "${GEMMI_INSTALL_CMAKEDIR}")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/gemmi.pc"
+          DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 elseif (BUILD_SHARED_LIBS AND BUILD_GEMMI_PROGRAM)
   install(TARGETS gemmi_cpp)
 endif()
