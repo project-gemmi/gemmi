@@ -1,4 +1,7 @@
 // Copyright Global Phasing Ltd.
+//
+// EXPERIMENTAL - work in progress: only the hydrogen-bond search is active;
+// the secondary structure assignment below is commented out (see dssp.hpp).
 
 #include <gemmi/topo.hpp>
 #include <gemmi/dssp.hpp>

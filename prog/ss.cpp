@@ -36,6 +36,8 @@ const option::Descriptor Usage[] = {
     "\n " EXE_NAME " [options] INPUT_FILE OUTPUT_FILE"
     "\n\nDetermines secondary structure of proteins using DSSP method."
     "\nUses CCP4 monomer library to determine peptide bonds.\n"
+    "\nEXPERIMENTAL - work in progress: only the hydrogen bonds are found"
+    "\n(written with -v --hbonds=FILE); secondary structure is not assigned yet.\n"
     "\n\nOptions:" },
   CommonUsage[Help],
   CommonUsage[Version],
@@ -83,6 +85,8 @@ int GEMMI_MAIN(int argc, char **argv) {
   std::string input = p.coordinate_input_file(0);
   std::string output = p.nonOption(1);
   p.check_exclusive_group({KeepH, RemoveH, Water, Unique});
+  std::fprintf(stderr, "Note: gemmi ss is experimental (work in progress):"
+                       " secondary structure is not assigned yet.\n");
 
   // Setup DSSP options
   gemmi::DsspOptions dssp_options;
