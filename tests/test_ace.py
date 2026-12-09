@@ -879,7 +879,9 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
             self.assertAlmostEqual(self._charge_of(cc, o_id), -1.0, places=1)
 
     def test_adj_nitro_group_ne5(self):
-        """NE5: nitro group N26(=O27)(=O28) → N26(+1)(-O27)(-1)(=O28)."""
+        """NE5: nitro group N26(=O27)(=O28) -> N26(+1)(-O27)(-1)(=O28).
+        NE5.cif is the CCD revision of 2020-04-24; current entries store
+        the charged form already (see the next test)."""
         cc = self._load_ccd('NE5')
         cc.apply_chemical_adjustments()
         self.assertAlmostEqual(self._charge_of(cc, 'N26'), 1.0, places=1)
@@ -890,6 +892,24 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
         self.assertEqual(
             self._bond_type(cc, 'N26', 'O28'), gemmi.BondType.Double
         )
+
+    def test_adj_nitro_group_already_charged_ne5(self):
+        """NE5, CCD revision of 2026-04-05: the nitro group is stored as
+        N26(+1)(=O27)(-O28)(-1) and must be left as it is."""
+        cc = self._load_ccd('NE5-20260405')
+        cc.apply_chemical_adjustments()
+        self.assertAlmostEqual(self._charge_of(cc, 'N26'), 1.0, places=1)
+        self.assertAlmostEqual(self._charge_of(cc, 'O27'), 0.0, places=1)
+        self.assertAlmostEqual(self._charge_of(cc, 'O28'), -1.0, places=1)
+        self.assertEqual(
+            self._bond_type(cc, 'N26', 'O27'), gemmi.BondType.Double
+        )
+        self.assertEqual(
+            self._bond_type(cc, 'N26', 'O28'), gemmi.BondType.Single
+        )
+        # the carboxylic acid is still deprotonated
+        self.assertNotIn('H3', self._atom_ids(cc))
+        self.assertAlmostEqual(self._charge_of(cc, 'O03'), -1.0, places=1)
 
     def test_adj_hexafluorophosphate_a9j(self):
         """A9J: PF6 gets an H added (P1-H bond)."""
@@ -956,8 +976,10 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
 
     def test_adj_single_bond_oxide_h1t(self):
         """H1T: single_bond_oxide charges terminal single-bonded oxygens -1.
-        H1T is a vanadate compound — 14 terminal oxygens get charge -1.
-        CCP4 reference additionally charges 6 bridging oxygens to -2."""
+        H1T is a vanadate compound - 14 terminal oxygens get charge -1.
+        CCP4 reference additionally charges 6 bridging oxygens to -2.
+        H1T.cif is the CCD revision of 2019-03-29; current entries store
+        charged oxygens already (see the next test)."""
         cc = self._load_ccd('H1T')
         cc.apply_chemical_adjustments()
         self.assertEqual(len(cc.atoms), 27)
@@ -966,6 +988,20 @@ class TestChemicalAdjustmentRules(unittest.TestCase):
                            'O14', 'O19']
         for o_id in charged_oxygens:
             self.assertAlmostEqual(self._charge_of(cc, o_id), -1.0, places=1)
+
+    def test_adj_single_bond_oxide_already_charged_h1t(self):
+        """H1T, CCD revision of 2026-09-16: all 20 oxygens are stored
+        with charge -2; nothing is left to adjust."""
+        cc = self._load_ccd('H1T-20260916')
+        cc.apply_chemical_adjustments()
+        self.assertEqual(len(cc.atoms), 27)
+        for atom in cc.atoms:
+            expected = -2.0 if atom.el == gemmi.Element('O') else 0.0
+            self.assertAlmostEqual(atom.charge, expected, places=1,
+                                   msg=atom.id)
+        self.assertEqual(
+            self._bond_type(cc, 'V06', 'O20'), gemmi.BondType.Double
+        )
 
     def test_adj_terminal_amine_lys(self):
         """LYS: terminal_amine protonates N and NZ, terminal_carboxylate
