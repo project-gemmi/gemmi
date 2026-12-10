@@ -191,9 +191,9 @@ jobs:
         cd docs
         sphinx-build -M doctest . _build -n -E
 
-  ubuntu2404:
-    name: "Ubuntu 24.04"
-    runs-on: ubuntu-latest
+  ubuntu2604:
+    name: "Ubuntu 26.04"
+    runs-on: ubuntu-26.04
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     steps:
     - uses: actions/checkout@v4
