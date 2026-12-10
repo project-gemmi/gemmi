@@ -59,8 +59,10 @@ SmallStructure make_small_structure_from_block(const cif::Block& block_) {
     }
   }
   for (const char* tag : {"_space_group_name_Hall", "_symmetry_space_group_name_Hall"})
-    if (const std::string* val = block.find_value(tag))
+    if (const std::string* val = block.find_value(tag)) {
       st.spacegroup_hall = cif::as_string(*val);
+      break;
+    }
   for (const char* tag : {"_space_group_IT_number", "_symmetry_Int_Tables_number"})
     if (const std::string* val = block.find_value(tag)) {
       st.spacegroup_number = cif::as_int(*val, 0);
