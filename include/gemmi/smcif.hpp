@@ -43,15 +43,21 @@ SmallStructure make_small_structure_from_block(const cif::Block& block_) {
       st.cell.set(as_number(c[0]), as_number(c[1]), as_number(c[2]),
                   as_number(c[3]), as_number(c[4]), as_number(c[5]));
   }
+  // a tag with null value (? or .) is ignored, as if it was absent
+  auto find_non_null = [&block](const char* tag) -> const std::string* {
+    const std::string* val = block.find_value(tag);
+    return val && !cif::is_null(*val) ? val : nullptr;
+  };
   for (const char* tag : {"_space_group_name_H-M_alt",
                           "_symmetry_space_group_name_H-M"})
-    if (const std::string* val = block.find_value(tag)) {
+    if (const std::string* val = find_non_null(tag)) {
       st.spacegroup_hm = cif::as_string(*val);
       break;
     }
   for (const char* tag : {"_space_group_symop_operation_xyz",
                           "_symmetry_equiv_pos_as_xyz"}) {
-    if (const cif::Column col = block.find_values(tag)) {
+    if (block.has_any_value(tag)) {
+      const cif::Column col = block.find_values(tag);
       st.symops.reserve(col.length());
       for (const std::string& value : col)
         st.symops.push_back(cif::as_string(value));
@@ -59,10 +65,12 @@ SmallStructure make_small_structure_from_block(const cif::Block& block_) {
     }
   }
   for (const char* tag : {"_space_group_name_Hall", "_symmetry_space_group_name_Hall"})
-    if (const std::string* val = block.find_value(tag))
+    if (const std::string* val = find_non_null(tag)) {
       st.spacegroup_hall = cif::as_string(*val);
+      break;
+    }
   for (const char* tag : {"_space_group_IT_number", "_symmetry_Int_Tables_number"})
-    if (const std::string* val = block.find_value(tag)) {
+    if (const std::string* val = find_non_null(tag)) {
       st.spacegroup_number = cif::as_int(*val, 0);
       break;
     }
