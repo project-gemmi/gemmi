@@ -1918,6 +1918,14 @@ such as secondary structure information,
 and removes the list of assemblies. The space group and
 unit cell are changed to non-crystal P1 (unless the function is called
 with optional arg keep_spacegroup=True).
+Connections (LINK, SSBOND, _struct_conn) within the asymmetric unit
+are copied to each copy of the atoms.
+A connection to a symmetry image (e.g. a ligand bonded to its symmetry mate)
+is kept between the copies in which the two atoms are bonded,
+if the assembly includes both copies
+(but not with HowToNameCopiedChain.Dup, where the copies differ only
+in the segment, which the PDB and mmCIF writers ignore for connections).
+Connections without symmetry information (`Asu.Any`) are currently not kept.
 The choice of what is kept and what is removed
 is arbitrary, so this function may not be appropriate in all scenarios.
 
