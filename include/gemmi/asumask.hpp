@@ -246,7 +246,7 @@ inline AsuBrick find_asu_brick(const SpaceGroup* sg) {
 /// @tparam T Grid value type
 /// @tparam V Mask value type (default std::int8_t)
 template<typename T, typename V=std::int8_t> struct MaskedGrid {
-  std::vector<V> mask;  ///< Mask vector; 0 means point is outside ASU, non-zero is inside
+  std::vector<V> mask;  ///< Mask vector; 0 means point is in the ASU, non-zero is outside
   Grid<T>* grid;        ///< Pointer to the wrapped grid
 
   /// Iterator over grid points within the ASU (where mask == 0).
