@@ -283,3 +283,73 @@ jobs:
           ./libgemmi_cpp.so
           ./py
         retention-days: 14
+
+  ubuntu2404:
+    name: "Ubuntu 24.04 (static library)"
+    runs-on: ubuntu-24.04
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+    - uses: actions/checkout@v4
+    - name: apt-get
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libz-dev python3-full g++ cmake
+    - name: build and test
+      run: |
+        g++ --version
+        cmake --version
+        python3 -m venv pyenv
+        source pyenv/bin/activate
+        python3 -m pip install nanobind typing_extensions numpy
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DBUILD_SHARED_LIBS=OFF
+        cmake --build build -j2
+        cmake --build build --target check -j2
+        PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
+
+  fedora:
+    name: "Fedora (latest, zlib-ng)"
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+    - uses: actions/checkout@v4
+    - name: dnf
+      run: |
+        cat /etc/fedora-release
+        dnf install -y gcc-c++ cmake make zlib-ng-devel python3-devel
+    - name: build and test
+      run: |
+        g++ --version
+        cmake --version
+        python3 -m venv pyenv
+        . pyenv/bin/activate
+        python3 -m pip install nanobind typing_extensions numpy
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DUSE_ZLIB_NG=ON
+        cmake --build build -j2
+        cmake --build build --target check -j2
+        PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
+
+  alpine:
+    name: "Alpine (latest, musl)"
+    runs-on: ubuntu-latest
+    container: alpine:latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+    - uses: actions/checkout@v4
+    - name: apk
+      run: |
+        cat /etc/alpine-release
+        apk add build-base cmake python3 python3-dev zlib-dev
+    - name: build and test
+      run: |
+        g++ --version
+        cmake --version
+        python3 -m venv pyenv
+        . pyenv/bin/activate
+        python3 -m pip install nanobind typing_extensions numpy
+        # LTO off: with Alpine's fortify headers, LTO fails to link the Python
+        # module ("inlining failed in call to 'always_inline' 'vsnprintf'"), see #498.
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+        cmake --build build -j2
+        cmake --build build --target check -j2
+        PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
