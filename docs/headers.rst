@@ -113,7 +113,8 @@ gemmi/dsn6.hpp
     DSN6/BRIX density map format.
 
 gemmi/dssp.hpp
-    DSSP (Define Secondary Structure of Proteins) implementation.
+    DSSP (Define Secondary Structure of Proteins) implementation
+    (experimental, work in progress).
 
 gemmi/ecalc.hpp
     Normalization of amplitudes F->E ("Karle" approach, similar to CCP4 ECALC).

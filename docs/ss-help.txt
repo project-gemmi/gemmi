@@ -5,6 +5,9 @@ Usage:
 Determines secondary structure of proteins using DSSP method.
 Uses CCP4 monomer library to determine peptide bonds.
 
+EXPERIMENTAL - work in progress: only the hydrogen bonds are found
+(written with -v --hbonds=FILE); secondary structure is not assigned yet.
+
 
 Options:
   -h, --help           Print usage and exit.

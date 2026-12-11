@@ -1,6 +1,11 @@
 // Copyright Global Phasing Ltd.
 //
 // DSSP (Define Secondary Structure of Proteins) implementation.
+//
+// EXPERIMENTAL - work in progress. Only the hydrogen-bond search is active
+// (alternative conformations are not handled yet). The secondary structure
+// assignment is disabled: calculate_secondary_structure() and
+// calculate_dssp() return an empty string. The API may change.
 
 #ifndef GEMMI_DSSP_HPP_
 #define GEMMI_DSSP_HPP_
@@ -155,6 +160,8 @@ struct GEMMI_DLL DsspCalculator {
   /// @param ns NeighborSearch object with the protein atoms indexed
   /// @param chain_info Topo::ChainInfo containing residue topology
   /// @return Secondary structure string, one character per residue
+  /// @note Experimental: the assignment is disabled for now; this function
+  /// only finds hydrogen bonds and returns an empty string.
   std::string calculate_secondary_structure(NeighborSearch& ns, Topo::ChainInfo& chain_info);
 
   /// @brief Access the per-residue secondary structure information.
@@ -218,6 +225,8 @@ struct GEMMI_DLL DsspCalculator {
 /// @param cinfo Topo::ChainInfo containing the chain topology
 /// @param opts DsspOptions configuration (default: standard DSSP parameters)
 /// @return Secondary structure string, one character per residue
+/// @note Experimental: returns an empty string for now
+/// (see calculate_secondary_structure()).
 GEMMI_DLL std::string calculate_dssp(NeighborSearch& ns, Topo::ChainInfo& cinfo,
                                      const DsspOptions& opts = DsspOptions{});
 
