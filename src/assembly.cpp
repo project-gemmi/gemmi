@@ -22,6 +22,32 @@ bool get_crystallographic_cell(const Structure& st, UnitCell& cell) {
   return false;
 }
 
+// Connections without symmetry information (Asu::Any: PDB LINK records
+// without the symmetry fields, _struct_conn rows without ptnr*_symmetry)
+// are resolved as the writers do: by the nearest image of partner2.
+// Without a crystallographic cell both partners are in the same unit.
+void resolve_unknown_asu(Structure& st) {
+  if (st.models.empty())
+    return;
+  UnitCell cell;
+  bool crystal = get_crystallographic_cell(st, cell);
+  const Model& model = st.models[0];
+  for (Connection& conn : st.connections) {
+    if (conn.asu != Asu::Any)
+      continue;
+    const Atom* a1 = model.find_atom(conn.partner1);
+    const Atom* a2 = model.find_atom(conn.partner2);
+    if (!a1 || !a2)
+      continue;
+    if (a1 == a2)  // an atom bonded to itself must be bonded to its image
+      conn.asu = Asu::Different;
+    else if (!crystal || cell.find_nearest_image(a1->pos, a2->pos, Asu::Any).same_asu())
+      conn.asu = Asu::Same;
+    else
+      conn.asu = Asu::Different;
+  }
+}
+
 Transform transform_from_image(const UnitCell& cell, const NearestImage& image) {
   FTransform ftransform;
   if (image.sym_idx > 0)
@@ -397,6 +423,7 @@ void transform_to_assembly(Structure& st, const std::string& assembly_name,
     }
   }
 
+  resolve_unknown_asu(st);
   AssemblyMapping mapping;
   mapping.how = how;
   AssemblyMapping* mapping_ptr = &mapping;

@@ -1918,6 +1918,11 @@ such as secondary structure information,
 and removes the list of assemblies. The space group and
 unit cell are changed to non-crystal P1 (unless the function is called
 with optional arg keep_spacegroup=True).
+Connections (LINK, SSBOND, _struct_conn) within the asymmetric unit
+are copied to each copy of the atoms. A connection without symmetry
+information (`Asu.Any`, e.g. a LINK record without the symmetry fields)
+counts as within the asymmetric unit when the nearest image of the second
+atom is in the same unit, as when such a connection is written to a file.
 The choice of what is kept and what is removed
 is arbitrary, so this function may not be appropriate in all scenarios.
 
