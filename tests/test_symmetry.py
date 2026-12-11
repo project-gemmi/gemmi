@@ -354,6 +354,22 @@ class TestSymmetry(unittest.TestCase):
         self.assertEqual(len(gops), 2)
         self.assertEqual(gops.sym_ops, [gemmi.Op(), gemmi.Op('-x,-y,-z')])
         self.assertFalse(gops.add_inversion())
+        # all space groups: inversion doubles the operations of a
+        # non-centrosymmetric group and is rejected for a centrosymmetric one
+        for sg in gemmi.spacegroup_table():
+            gops = sg.operations()
+            # copies: the elements of sym_ops refer to the C++ vector
+            ops = [gemmi.Op(op.triplet()) for op in gops.sym_ops]
+            if sg.is_centrosymmetric():
+                self.assertFalse(gops.add_inversion(), sg.xhm())
+                self.assertEqual(gops.sym_ops, ops)
+            else:
+                self.assertTrue(gops.add_inversion(), sg.xhm())
+                self.assertEqual(gops.sym_ops[:len(ops)], ops)
+                self.assertEqual([op.rot for op in gops.sym_ops[len(ops):]],
+                                 [[[-v for v in row] for row in op.rot]
+                                  for op in ops])
+                self.assertTrue(gops.is_centrosymmetric())
 
     def change_basis(self, name_a, name_b, basisop_triplet):
         basisop = gemmi.Op(basisop_triplet)
