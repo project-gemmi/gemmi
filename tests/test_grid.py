@@ -106,6 +106,36 @@ class TestFloatGrid(unittest.TestCase):
         grid.set_size_from_spacing(dmin / 2, gemmi.GridSizeRounding.Up)
         self.assertTrue([grid.nu, grid.nv, grid.nw] == [72, 72, 120])
 
+    def test_masked_asu(self):
+        # mask: 0 = point in the asu (iterated over), 1 = symmetry mate
+        for sg_name, cell in [('P 1', (10, 11, 12, 80, 85, 95)),
+                              ('P 1 21 1', (10, 11, 12, 90, 100, 90)),
+                              ('C 1 2 1', (10, 11, 12, 90, 100, 90)),
+                              ('P 21 21 21', (10, 11, 12, 90, 90, 90)),
+                              ('I 41/a', (12, 12, 14, 90, 90, 90)),
+                              ('P 61 2 2', (12, 12, 14, 90, 90, 120)),
+                              ('R 3 :H', (12, 12, 14, 90, 90, 120)),
+                              ('F d -3 m :2', (12, 12, 12, 90, 90, 90))]:
+            grid = gemmi.FloatGrid()
+            grid.spacegroup = gemmi.SpaceGroup(sg_name)
+            grid.set_unit_cell(gemmi.UnitCell(*cell))
+            grid.set_size_from_spacing(1.0, gemmi.GridSizeRounding.Up)
+            asu = grid.masked_asu()
+            points = list(asu)
+            if numpy is not None:
+                mask = asu.mask_array
+                self.assertLessEqual(set(mask.flatten().tolist()), {0, 1})
+                self.assertEqual(len(points), (mask == 0).sum())
+                for p in points:
+                    self.assertEqual(mask[p.u, p.v, p.w], 0)
+            # each grid point is a symmetry mate of exactly one asu point
+            for n, p in enumerate(points):
+                grid.set_value(p.u, p.v, p.w, n + 1)
+            grid.symmetrize_max()
+            self.assertEqual(sum(1 for p in grid if p.value == 0), 0, sg_name)
+            self.assertEqual([grid.get_value(p.u, p.v, p.w) for p in points],
+                             list(range(1, len(points) + 1)), sg_name)
+
     def test_interpolation(self):
         # Setup grids for testing
         cell = gemmi.UnitCell(10.0,10.0,10.0, 90.0, 90.0, 90.0)
