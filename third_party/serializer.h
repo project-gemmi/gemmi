@@ -1939,15 +1939,33 @@ auto serialize(Archive & archive, Container & container)
     }
 #endif
 
-    // Resize the container to match the size.
-    container.resize(size);
+    // Not in upstream zpp::serializer (added in gemmi): the size comes from
+    // the input. An item of a non-empty class type takes at least one byte
+    // of the input, so a larger size is rejected at once. And the container
+    // grows as the items are read, instead of being resized to that size up
+    // front: with nested containers (e.g. nested save frames in cif::Block)
+    // each level could otherwise allocate items for all the remaining input.
+    if (!detail::serialized_bytes_fit(
+            archive,
+            static_cast<std::size_t>(size),
+            std::is_empty<typename Container::value_type>::value ? 0 : 1,
+            0)) {
+#ifndef ZPP_SERIALIZER_FREESTANDING
+        throw out_of_range("Container payload exceeds the input data.");
+#else
+        return freestanding::error{error::out_of_range};
+#endif
+    }
+
+    container.clear();
 
     // Serialize all the items.
-    for (auto & item : container) {
+    for (SizeType i = 0; i < size; ++i) {
+        container.resize(container.size() + 1);
 #ifndef ZPP_SERIALIZER_FREESTANDING
-        archive(item);
+        archive(container.back());
 #else
-        if (auto result = archive(item); !result) {
+        if (auto result = archive(container.back()); !result) {
             return result;
         }
 #endif

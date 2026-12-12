@@ -5,6 +5,7 @@ from io import StringIO
 import math
 import os
 import pickle
+import struct
 import unittest
 
 import gemmi
@@ -1619,6 +1620,49 @@ CONECT    8    7
         st.assign_serial_numbers(numbered_ter=True)
         self.assertEqual(write_and_read(preserve_serial=True),
                          [('B OXT', 1), ('B CU', 3), ('A CU', 4)])
+
+    def test_unpickling_corrupted_data(self):
+        def unpickle(cls, state):
+            obj = cls.__new__(cls)
+            obj.__setstate__(state)
+            return obj
+        def corrupted(obj, attr, value1, value2, byte):
+            # find the byte that holds the value and set it to byte
+            setattr(obj, attr, value1)
+            state1 = obj.__getstate__()
+            setattr(obj, attr, value2)
+            state2 = obj.__getstate__()
+            pos = [i for i in range(len(state1)) if state1[i] != state2[i]]
+            self.assertEqual(len(pos), 1)
+            state = bytearray(state1)
+            state[pos[0]] = byte
+            return bytes(state)
+        atom = gemmi.Atom()
+        # element and calc_flag out of range (both are used as indices)
+        state = corrupted(atom, 'element',
+                          gemmi.Element('C'), gemmi.Element('N'), 200)
+        with self.assertRaises(RuntimeError):
+            unpickle(gemmi.Atom, state)
+        state = corrupted(atom, 'calc_flag', gemmi.CalcFlag.Determined,
+                          gemmi.CalcFlag.Calculated, 100)
+        with self.assertRaises(RuntimeError):
+            unpickle(gemmi.Atom, state)
+        u32 = lambda n: struct.pack('<I', n)
+        # Document with source '' and 2^32-1 blocks, but no data for them:
+        # rejected before the blocks are allocated
+        with self.assertRaises(IndexError):
+            unpickle(gemmi.cif.Document, u32(0) + u32(0xffffffff))
+        # one block (name '') with one item: invalid item type; truncated item
+        doc_with_item = u32(0) + u32(1) + u32(0) + u32(1)
+        with self.assertRaises(RuntimeError):
+            unpickle(gemmi.cif.Document, doc_with_item + b'\x09' + u32(0))
+        with self.assertRaises(IndexError):
+            unpickle(gemmi.cif.Document, doc_with_item + b'\x00' + u32(0))
+        # save frames nested 100000 times (would overflow the stack)
+        level = u32(0) + u32(1) + b'\x02' + u32(0)
+        block = level * 100000 + u32(0) + u32(0)
+        with self.assertRaises(RuntimeError):
+            unpickle(gemmi.cif.Document, u32(0) + u32(1) + block)
 
     def test_serialization(self):
         st = gemmi.read_structure(full_path('5e5z.pdb'))
