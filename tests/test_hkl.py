@@ -379,6 +379,71 @@ class TestConversion(unittest.TestCase):
         self.assertAlmostEqual(d3['HLC'], 1.53099, delta=1e-5)
         self.assertAlmostEqual(d3['HLD'], 4.64824, delta=1e-5)
 
+    def test_unmerged_data_in_refln(self):
+        # Some SF mmCIF files (e.g. 1VLY and 3E0Z) have unmerged data
+        # in _refln, with "old-style" tags only.
+        def make_rblock(extra_tag=None):
+            tags = ['crystal_id', 'wavelength_id', 'scale_group_code',
+                    'index_h', 'index_k', 'index_l',
+                    'intensity_meas', 'intensity_sigma']
+            # (-1 2 -3) is equivalent to (1 2 3) in P 1 21 1
+            rows = ['1 2 3 100 10', '1 2 3 110 11', '-1 2 -3 90 9',
+                    '2 0 1 50 5', '2 0 1 55 6']
+            if extra_tag:
+                tags.append(extra_tag)
+            text = '\n'.join(
+                ['data_test',
+                 '_cell.length_a 50', '_cell.length_b 60', '_cell.length_c 70',
+                 '_cell.angle_alpha 90', '_cell.angle_beta 100',
+                 '_cell.angle_gamma 90',
+                 "_symmetry.space_group_name_H-M 'P 1 21 1'",
+                 '_diffrn_radiation_wavelength.id 1',
+                 '_diffrn_radiation_wavelength.wavelength 0.98',
+                 'loop_'] +
+                ['_refln.' + tag for tag in tags] +
+                ['1 1 1 ' + row + (' 7.0' if extra_tag else '')
+                 for row in rows])
+            (rblock,) = gemmi.as_refln_blocks(gemmi.cif.read_string(text))
+            return rblock
+
+        def is_unmerged(mtz):
+            return mtz.column_with_label('M/ISYM') is not None
+
+        cif2mtz = gemmi.CifToMtz()
+        messages = []
+        mtz = cif2mtz.auto_convert_block_to_mtz(make_rblock(), messages.append)
+        self.assertTrue(is_unmerged(mtz))
+        self.assertEqual(mtz.nreflections, 5)
+        self.assertEqual([col.label for col in mtz.columns],
+                         ['H', 'K', 'L', 'M/ISYM', 'BATCH', 'I', 'SIGI'])
+        self.assertEqual(messages, ['Note: data in test is read as unmerged'
+                                    ' (5 HKLs, 2 unique under symmetry).'])
+
+        # mode 'n' writes merged MTZ, as before
+        messages = []
+        mtz = cif2mtz.auto_convert_block_to_mtz(make_rblock(), messages.append,
+                                                mode='n')
+        self.assertFalse(is_unmerged(mtz))
+        self.assertEqual(mtz.nreflections, 5)
+        self.assertEqual(messages, [])
+
+        # if other tags are present, the data is not converted, only a warning
+        messages = []
+        mtz = cif2mtz.auto_convert_block_to_mtz(make_rblock('F_calc'),
+                                                messages.append)
+        self.assertFalse(is_unmerged(mtz))
+        self.assertEqual(messages, ['Warning: in test, out of 5 HKLs,'
+                                    ' only 2 are unique under symmetry'])
+
+        cif2mtz.force_unmerged = True
+        mtz = cif2mtz.convert_block_to_mtz(make_rblock())
+        self.assertTrue(is_unmerged(mtz))
+        cif2mtz.force_unmerged = False
+        cif2mtz.wavelength = 1.5
+        mtz = cif2mtz.convert_block_to_mtz(make_rblock())
+        self.assertFalse(is_unmerged(mtz))
+        self.assertAlmostEqual(mtz.datasets[1].wavelength, 1.5)
+
     # flake8: noqa: E501
     def test_history_parsing(self):
         h1 = ['From AIMLESS, version 0.8.2, run on  1/ 3/2025 at 17:08:11',

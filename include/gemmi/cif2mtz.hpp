@@ -595,7 +595,9 @@ struct CifToMtz {
   ///
   /// **Mode 'a' (auto-detect anomalous):** After conversion, analyzes the unique
   /// HKLs under symmetry to detect if data is actually anomalous or unmerged despite
-  /// initial classification. Logs warnings and attempts recovery for old-style data.
+  /// initial classification. Old-style anomalous data is transcribed and converted
+  /// again; old-style data with repeated HKLs is converted as unmerged.
+  /// Otherwise, a warning is logged.
   ///
   /// **Other modes:** Performs conversion as-is without transformation.
   ///
@@ -624,11 +626,18 @@ struct CifToMtz {
                      " are unique under symmetry; the rest are equivalent to Friedel mates");
         }
       } else if (type_unique.first == DataType::Unmerged) {
-        logger.err("in ", rb.block.name, ", out of ",
-                   rb.refln_loop->length(), " HKLs, only ", type_unique.second,
-                   " are unique under symmetry");
-        if (possible_old_style(rb, gemmi::DataType::Unmerged))
-          logger.mesg("Possibly unmerged data - you may use option --refln-to=unmerged");
+        if (possible_old_style(rb, DataType::Unmerged)) {
+          logger.note("data in ", rb.block.name, " is read as unmerged (",
+                      rb.refln_loop->length(), " HKLs, ", type_unique.second,
+                      " unique under symmetry).");
+          CifToMtz unmerged_conv = *this;
+          unmerged_conv.force_unmerged = true;
+          mtz = unmerged_conv.convert_block_to_mtz(rb, logger);
+        } else {
+          logger.err("in ", rb.block.name, ", out of ",
+                     rb.refln_loop->length(), " HKLs, only ", type_unique.second,
+                     " are unique under symmetry");
+        }
       }
     }
     return mtz;
