@@ -51,13 +51,21 @@ int sprintf_z(char *buf, char const *fmt, ...) {
 }
 
 int snprintf_z(char *buf, int count, char const *fmt, ...) {
+  // With count <= 0 nothing is written, only the length is returned.
+  // stbsp_vsnprintf() writes outside buf when count <= 0 and buf != NULL
+  // (CVE-2026-79516), so in this case we pass NULL.
+  if (count <= 0) {
+    count = 0;
+    buf = nullptr;
+  }
   int result;
   va_list va;
   va_start(va, fmt);
 #ifdef USE_STD_SNPRINTF
   result = std::vsnprintf(buf, count, fmt, va);
   // stbsp_snprintf always returns a zero-terminated string
-  buf[std::min(result, count-1)] = '\0';
+  if (count > 0)
+    buf[std::min(result, count-1)] = '\0';
 #else
   result = STB_SPRINTF_DECORATE(vsnprintf)(buf, count, fmt, va);
 #endif

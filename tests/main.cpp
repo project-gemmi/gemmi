@@ -5,6 +5,8 @@
 #include <cmath>    // for NAN
 #include <cstdlib>  // for rand
 #include <climits>  // for INT_MIN, INT_MAX
+#include <algorithm>  // for fill
+#include <string>
 #include <vector>
 #include <gemmi/atox.hpp>
 #include <gemmi/math.hpp>
@@ -12,6 +14,7 @@
 #include <gemmi/util.hpp>  // for is_in_list
 #include <gemmi/asudata.hpp>  // for ComplexCorrelation
 #include <gemmi/monlib.hpp>  // for ChemLink
+#include <gemmi/sprintf.hpp>  // for snprintf_z
 #include <linalg.h>
 
 static double draw() { return 10.0 * std::rand() / RAND_MAX - 5; }
@@ -139,6 +142,19 @@ TEST_CASE("string_to_int") {
   CHECK_EQ(gemmi::string_to_int(std::to_string(INT_MAX), true), INT_MAX);
   CHECK_EQ(gemmi::string_to_int(std::to_string(INT_MIN), true), INT_MIN);
   CHECK_EQ(gemmi::string_to_int("", false), 0);
+}
+
+TEST_CASE("snprintf_z") {
+  char buf[16];
+  std::fill(buf, buf + 16, 'x');
+  // the returned value is the full length, as with snprintf
+  CHECK_EQ(gemmi::snprintf_z(buf + 4, 4, "%s", "abcdef"), 6);
+  CHECK_EQ(std::string(buf + 4), "abc");
+  // count <= 0: nothing is written
+  std::fill(buf, buf + 16, 'x');
+  CHECK_EQ(gemmi::snprintf_z(buf + 4, 0, "%s", "abcdef"), 6);
+  CHECK_EQ(gemmi::snprintf_z(buf + 4, -3, "%s", "abcdef"), 6);
+  CHECK_EQ(std::string(buf, buf + 16), std::string(16, 'x'));
 }
 
 TEST_CASE("is_in_list") {

@@ -30,9 +30,11 @@ namespace gemmi {
 /// @details Uses stb_snprintf which ignores locale and guarantees zero-termination
 ///          (hence the _z suffix). Signature follows snprintf.
 /// @param buf output character buffer
-/// @param count maximum number of characters to write (including terminator)
+/// @param count maximum number of characters to write (including terminator);
+///              if count <= 0 nothing is written
 /// @param fmt printf-style format string
-/// @return number of characters written (not including the terminator), or negative on error
+/// @return length of the full formatted string (not including the terminator),
+///         as with snprintf: it is >= count if the output was truncated
 GEMMI_DLL int snprintf_z(char *buf, int count, char const *fmt, ...)
                                                          GEMMI_ATTRIBUTE_FORMAT(3,4);
 
