@@ -92,6 +92,16 @@ class TestMtz(unittest.TestCase):
             assert_numpy_equal(self, mtz.array, mtz2.array)
             self.assertEqual(mtz3.array.shape, (0, 8))
 
+    def test_history_with_leading_blanks(self):
+        mtz = gemmi.read_mtz_file(full_path('5e5z.mtz'))
+        history = ['   abc', ' ' * 10 + 'x' * 70, ' ' * 80]
+        mtz.history = history
+        out_name = get_path_for_tempfile()
+        mtz.write_to_file(out_name)
+        mtz2 = gemmi.read_mtz_file(out_name)
+        os.remove(out_name)
+        self.assertEqual(mtz2.history, [h.strip() for h in history])
+
     def test_remove_and_add_column(self):
         path = full_path('5e5z.mtz')
         col_name = 'FREE'
