@@ -326,6 +326,8 @@ struct Ccp4Base {
       grid->nu = header_i32(1);
       grid->nv = header_i32(2);
       grid->nw = header_i32(3);
+      if (grid->nu <= 0 || grid->nv <= 0 || grid->nw <= 0)
+        fail("Invalid number of columns, rows or sections (NX, NY, NZ): " + path);
       grid->spacegroup = find_spacegroup_by_number(header_i32(23));
       auto pos = axis_positions();
       grid->axis_order = AxisOrder::Unknown;
@@ -536,6 +538,8 @@ void Ccp4<T>::setup(T default_value, MapSetup mode) {
     return;
   // cell sampling does not change
   const std::array<int, 3> sampl = header_3i32(8);
+  if (mode != MapSetup::ReorderOnly && (sampl[0] <= 0 || sampl[1] <= 0 || sampl[2] <= 0))
+    fail("setup(): invalid grid sampling (MX, MY, MZ) in the map header");
   // get old metadata
   const std::array<int, 3> pos = axis_positions();
   std::array<int, 3> start = header_3i32(5);

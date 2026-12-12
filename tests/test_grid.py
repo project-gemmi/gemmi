@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 
 import math
+import os
+import struct
 import sys
 import unittest
 import zlib
@@ -252,6 +254,56 @@ class TestCcp4Map(unittest.TestCase):
         span = nonzero_ext.maximum - nonzero_ext.minimum
         volume = span[0] * span[1] * span[2]
         self.assertAlmostEqual(orig_point_count / m.grid.point_count, volume)
+
+    def test_invalid_grid_size(self):
+        def ccp4_bytes(nxyz, mxyz):
+            # MODE 2, axes Z,Y,X (not XYZ order, so setup() reorders data)
+            words = [0] * 256
+            words[0:3] = nxyz
+            words[3] = 2
+            words[7:10] = mxyz
+            words[16:19] = [3, 2, 1]
+            header = bytearray(struct.pack('<256i', *words))
+            struct.pack_into('<6f', header, 40, 10, 10, 10, 90, 90, 90)
+            header[208:212] = b'MAP '
+            header[212:216] = b'\x44\x41\x00\x00'
+            return bytes(header) + struct.pack('<4f', 1, 2, 3, 4)
+        path = get_path_for_tempfile(suffix='.ccp4')
+        try:
+            # negative or zero MX, MY, MZ: setup() would write out of bounds
+            for mxyz in ([-2, -2, 1], [0, 2, 1]):
+                with open(path, 'wb') as f:
+                    f.write(ccp4_bytes([2, 2, 1], mxyz))
+                with self.assertRaises(RuntimeError):
+                    gemmi.read_ccp4_map(path, setup=True)
+                m = gemmi.read_ccp4_map(path, setup=False)
+                m.setup(0, gemmi.MapSetup.ReorderOnly)  # MX, MY, MZ not used
+                self.assertEqual(m.grid.point_count, 4)
+            # negative NX, NY, NZ
+            with open(path, 'wb') as f:
+                f.write(ccp4_bytes([-2, -2, 1], [2, 2, 1]))
+            with self.assertRaises(RuntimeError):
+                gemmi.read_ccp4_map(path, setup=False)
+        finally:
+            os.remove(path)
+
+    def test_dsn6_invalid_grid_size(self):
+        words = [0] * 256
+        words[0:3] = [-2, 0, 0]       # origin
+        words[3:6] = [1, 1, 1]        # extent
+        words[6:9] = [-1, -1, 1]      # grid sampling
+        words[9:15] = [10, 10, 10, 90, 90, 90]
+        words[15] = 100               # density scale
+        words[17] = 1                 # cell scale
+        words[18] = 100               # endianness probe
+        path = get_path_for_tempfile(suffix='.dsn6')
+        try:
+            with open(path, 'wb') as f:
+                f.write(struct.pack('>256h', *words) + bytes(512))
+            with self.assertRaises(RuntimeError):
+                gemmi.read_dsn6_map(path)
+        finally:
+            os.remove(path)
 
 if __name__ == '__main__':
     unittest.main()
