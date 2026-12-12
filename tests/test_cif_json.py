@@ -105,5 +105,15 @@ class TestMmjson(unittest.TestCase):
         self.assertEqual(block.find_value('_cat.acc'),
                          "'P12345 Q67890 R11111'")
 
+    def test_array_values_of_other_types(self):
+        doc = cif.read_mmjson_string(
+            b'{"data_X":{"cat":{"a":[[null,2],["x"]],"b":[[true,false],[]]}}}')
+        loop = doc.sole_block().find_loop('_cat.a').get_loop()
+        self.assertEqual(list(loop.values), ["'? 2'", "'YES NO'", 'x', "''"])
+        for value in [b'[[1]]', b'{"x":1}']:
+            with self.assertRaises(RuntimeError):
+                cif.read_mmjson_string(
+                    b'{"data_X":{"cat":{"a":[[' + value + b']]}}}')
+
 if __name__ == '__main__':
     unittest.main()

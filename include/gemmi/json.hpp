@@ -23,6 +23,11 @@ namespace cif {
 /// @param size   Number of bytes in the buffer
 /// @param name   Optional source name for error messages (default: "mmJSON")
 /// @return Parsed CIF document
+/// @details mmJSON from PDBj can have arrays as values. The elements of such
+/// an array are converted to strings (null, false and true become ?, NO and
+/// YES) and joined with spaces into one CIF value.
+/// @throws std::runtime_error if the input is not valid JSON or not mmJSON,
+///         or if an array value contains a nested array or object
 GEMMI_DLL Document read_mmjson_insitu(char* buffer, std::size_t size,
                                       const std::string& name="mmJSON");
 
@@ -33,6 +38,7 @@ GEMMI_DLL Document read_mmjson_insitu(char* buffer, std::size_t size,
 ///
 /// @param path Path to the mmJSON file (may end with .gz for gzip compression)
 /// @return Parsed CIF document
+/// @throws std::runtime_error as read_mmjson_insitu(), or if the file cannot be read
 inline Document read_mmjson_file(const std::string& path) {
   CharArray buffer = read_file_into_buffer(path);
   return read_mmjson_insitu(buffer.data(), buffer.size(), path);
@@ -46,6 +52,7 @@ inline Document read_mmjson_file(const std::string& path) {
 /// @tparam T An input type with is_stdin() and path() methods
 /// @param input The input source to read from
 /// @return Parsed CIF document
+/// @throws std::runtime_error as read_mmjson_insitu(), or if the input cannot be read
 template<typename T>
 Document read_mmjson(T&& input) {
   std::string name = input.is_stdin() ? "stdin" : input.path();
