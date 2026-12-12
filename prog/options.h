@@ -109,8 +109,9 @@ gemmi::cif::WriteOptions cif_write_options(const option::Option& cif_style);
 bool starts_with_pdb_code(const std::string& s);
 
 // For output file names made from names read from a file (such as the name
-// of a data block): replaces '/' and '\\' with '_', so that the file is
-// written in the requested directory and not elsewhere.
+// of a data block): replaces '/', '\\' and ':' with '_', so that the file is
+// written in the requested directory and not elsewhere (on Windows, a colon
+// can name a drive or an alternate data stream of another file).
 std::string as_file_name(const std::string& name);
 
 void print_version(const char* program_name, bool verbose=false);

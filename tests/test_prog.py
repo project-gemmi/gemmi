@@ -185,12 +185,12 @@ $ gemmi mtz2cif tests/5e5z.mtz -
             os.makedirs(out_dir)
             cif_path = os.path.join(tmp_dir, 'in.cif')
             with open(cif_path, 'w') as f:
-                f.write(text.replace('\ndata_r4aapsf\n', '\ndata_../../x\n'))
+                f.write(text.replace('\ndata_r4aapsf\n', '\ndata_../../x:y\n'))
             subprocess.check_output([GEMMI_PROGRAM, 'cif2mtz',
                                      '--dir=' + out_dir, cif_path],
                                     stderr=subprocess.STDOUT)
-            self.assertEqual(os.listdir(out_dir), ['.._.._x.mtz'])
-            self.assertFalse(os.path.exists(os.path.join(tmp_dir, 'x.mtz')))
+            self.assertEqual(os.listdir(out_dir), ['.._.._x_y.mtz'])
+            self.assertFalse(os.path.exists(os.path.join(tmp_dir, 'x:y.mtz')))
 
     def test_contacts_4oz7(self):
         self.do('''\

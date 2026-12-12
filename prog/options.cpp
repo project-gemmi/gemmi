@@ -268,7 +268,7 @@ bool starts_with_pdb_code(const std::string& s) {
 std::string as_file_name(const std::string& name) {
   std::string s = name;
   for (char& c : s)
-    if (c == '/' || c == '\\')
+    if (c == '/' || c == '\\' || c == ':')
       c = '_';
   return s;
 }
