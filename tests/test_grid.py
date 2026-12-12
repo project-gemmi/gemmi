@@ -279,11 +279,17 @@ class TestCcp4Map(unittest.TestCase):
                 m = gemmi.read_ccp4_map(path, setup=False)
                 m.setup(0, gemmi.MapSetup.ReorderOnly)  # MX, MY, MZ not used
                 self.assertEqual(m.grid.point_count, 4)
-            # negative NX, NY, NZ
+            # MX * MY * MZ = 2^64, which would wrap to 0
             with open(path, 'wb') as f:
-                f.write(ccp4_bytes([-2, -2, 1], [2, 2, 1]))
+                f.write(ccp4_bytes([2, 2, 1], [2**22, 2**22, 2**20]))
             with self.assertRaises(RuntimeError):
-                gemmi.read_ccp4_map(path, setup=False)
+                gemmi.read_ccp4_map(path, setup=True)
+            # negative NX, NY, NZ; and NX * NY * NZ > 2^64 (would wrap)
+            for nxyz in ([-2, -2, 1], [4194304, 3277, 1342095365]):
+                with open(path, 'wb') as f:
+                    f.write(ccp4_bytes(nxyz, [2, 2, 1]))
+                with self.assertRaises(RuntimeError):
+                    gemmi.read_ccp4_map(path, setup=False)
         finally:
             os.remove(path)
 
