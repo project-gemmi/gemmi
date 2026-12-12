@@ -1038,6 +1038,13 @@ program documentation for details.
 `Cif2Mtz.convert_block_to_mtz()` optionally takes :ref:`Logger <logger>`
 as a second argument.
 
+`CifToMtz.auto_convert_block_to_mtz()` runs the same checks as the
+:ref:`cif2mtz` program with the default `--refln-to=auto`:
+"old-style" anomalous data is rewritten in place in the block,
+and "old-style" unmerged data in `_refln` is converted as unmerged.
+The program options `--unmerged` and `--wavelength` correspond to
+the `force_unmerged` and `wavelength` properties.
+
 .. _xds_ascii:
 
 XDS_ASCII
