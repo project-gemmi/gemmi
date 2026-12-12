@@ -751,7 +751,11 @@ void process_conn(Structure& st, const std::vector<std::string>& conn_records) {
     } else if (record[0] == 'C' || record[0] == 'c') { // CISPEP
       if (record.length() < 22)
         continue;
-      const char* r = record.c_str();
+      // the fields after the first residue may be missing in a short line
+      std::string padded = record;
+      if (padded.length() < 59)
+        padded.resize(59, ' ');
+      const char* r = padded.c_str();
       CisPep cispep;
       cispep.partner_c.chain_name = read_string(r + 14, 2);
       cispep.partner_c.res_id = read_res_id(r + 17, r + 11);
@@ -836,7 +840,8 @@ void process_sites(Structure& st, const std::vector<std::string>& site_records) 
       site.members.emplace_back();
       StructSite::Member& member = site.members.back();
       member.residue_num = (int) site.members.size();
-      member.auth.chain_name = read_string(record.c_str() + offset + 4, 2);
+      if ((size_t) offset + 4 < record.length())
+        member.auth.chain_name = read_string(record.c_str() + offset + 4, 2);
       char seq_id[6] = {' ', ' ', ' ', ' ', ' ', '\0'};
       if ((size_t) offset + 5 < record.length())
         std::memcpy(seq_id, record.c_str() + offset + 5,
@@ -877,7 +882,8 @@ void read_metadata_from_remarks(Structure& st) {
     int num = read_int(line + 7, 3);
     switch (num) {
       case 2:
-        if (st.resolution == 0.0 && std::strstr(line, "ANGSTROM"))
+        if (st.resolution == 0.0 && remark.size() >= 30 &&
+            std::strstr(line, "ANGSTROM"))
           st.resolution = read_double(line + 23, 7);
         break;
       case 3:
