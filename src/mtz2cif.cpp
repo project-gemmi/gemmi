@@ -62,7 +62,14 @@ int check_format(const std::string& fmt) {
   return min_width;
 }
 
-#define WRITE(...) os.write(buf, snprintf_z(buf, 255, __VA_ARGS__))
+// snprintf_z() returns the untruncated length; huge values (e.g. a cell
+// parameter of 1e300) must not make os.write() read past the end of buf.
+#define WRITE(...) do { \
+    int len_ = snprintf_z(buf, 255, __VA_ARGS__); \
+    if (len_ >= 255) \
+      fail("mtz2cif: a number is too long to be written"); \
+    os.write(buf, len_); \
+  } while(0)
 
 void write_cell_and_symmetry(const std::string& entry_id,
                              const UnitCellParameters& cell, double* rmsds,
@@ -380,7 +387,7 @@ const Trans* get_status_translation(const std::vector<Trans>& recipe) {
 
 void write_main_loop(const MtzToCif& m2c, const SweepInfo& sweep_info,
                      const Mtz& mtz, const std::vector<Trans>& recipe,
-                     char (&buf)[256], std::ostream& os) {
+                     char (&buf)[512], std::ostream& os) {
   // prepare indices
   std::vector<int> value_indices;  // used for --skip_empty
   std::vector<int> sigma_indices;  // used for status 'x' and --skip-negative-sigi
@@ -483,8 +490,10 @@ void write_main_loop(const MtzToCif& m2c, const SweepInfo& sweep_info,
         first = false;
       else
         *ptr++ = ' ';
-      static_assert(sizeof(buf) == 256, "sizeof buf");
-      if (ptr - buf > 256 - 36) {
+      // A value printed with the longest format that check_format() allows
+      // (e.g. %.99f of -3.4e38 -> 140 chars) must fit after this check.
+      static_assert(sizeof(buf) == 512, "sizeof buf");
+      if (ptr - buf > 512 - 160) {
         os.write(buf, ptr - buf);
         ptr = buf;
       }
@@ -515,7 +524,7 @@ void write_main_loop(const MtzToCif& m2c, const SweepInfo& sweep_info,
 # pragma GCC diagnostic push
 # pragma GCC diagnostic ignored "-Wformat-nonliteral"
 #endif
-          ptr += snprintf_z(ptr, 32, tr.format.c_str(), v);
+          ptr += std::min(snprintf_z(ptr, 150, tr.format.c_str(), v), 149);
 #if defined(__GNUC__)
 # pragma GCC diagnostic pop
 #endif
@@ -567,7 +576,7 @@ void MtzToCif::write_cif(const Mtz& mtz, const Mtz* mtz2,
   const Mtz* merged = mtz.is_merged() ? &mtz : mtz2;
   const Mtz* unmerged = mtz.is_merged() ? mtz2 : &mtz;
 
-  char buf[256];
+  char buf[512];  // write_main_loop() needs 512
   if (with_comments) {
     os << "# Converted by gemmi-mtz2cif " GEMMI_VERSION "\n";
     for (const Mtz* m : {merged, unmerged})

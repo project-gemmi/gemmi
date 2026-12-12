@@ -693,6 +693,19 @@ aln1 ref_a 1 1 3 3 1 1
         self.assertEqual(block.get_mmcif_category(
             '_struct_site_gen')['site_id'].count('AC2'), 7)
 
+    def test_pdb_site_long_chain_name(self):
+        # chain names that do not fit in the PDB format must not make
+        # the SITE records overflow the line buffer
+        st = gemmi.read_structure(full_path('5i55.cif'))
+        for site in st.sites:
+            for member in site.members:
+                member.auth.chain_name = 'C' * 60
+        lines = st.make_pdb_string().splitlines()
+        site_lines = [line for line in lines if line.startswith('SITE ')]
+        self.assertEqual(len(site_lines), 3)
+        for line in site_lines:
+            self.assertEqual(len(line), 80)
+
     def test_python_struct_site_api(self):
         st = gemmi.read_structure(full_path('5moo_header.pdb'))
 

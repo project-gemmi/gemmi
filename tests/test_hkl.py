@@ -323,6 +323,33 @@ class TestMerging(unittest.TestCase):
         self.assertEqual(list(intens.value_array), [10., 11.])
 
 class TestConversion(unittest.TestCase):
+    @unittest.skipIf(numpy is None, "NumPy not installed.")
+    def test_mtz2cif_long_numbers(self):
+        mtz = gemmi.read_mtz_file(full_path('5e5z.mtz'))
+        data = numpy.array(mtz, copy=True)
+        col_i = mtz.column_labels().index('I')
+        col_sigi = mtz.column_labels().index('SIGI')
+        data[:, col_i] = -3.4e38   # 44 characters with .3f
+        data[:, col_sigi] = 1e30
+        mtz.set_data(data)
+        m2c = gemmi.MtzToCif()
+        m2c.spec_lines = ['H H index_h', 'K H index_k', 'L H index_l',
+                          'I J intensity_meas .3f',
+                          'SIGI Q intensity_sigma .40e']
+        cif_string = m2c.write_cif_to_string(mtz)
+        block = gemmi.cif.read_string(cif_string).sole_block()
+        for tag, value, length in [('intensity_meas', -3.4e38, 44),
+                                   ('intensity_sigma', 1e30, 46)]:
+            values = list(block.find_values('_refln.' + tag))
+            self.assertEqual(len(values), mtz.nreflections)
+            for v in values:
+                self.assertEqual(len(v), length)
+                self.assertAlmostEqual(float(v) / value, 1.0, places=6)
+        # %8.4f of 1e300 does not fit in the 256-byte line buffer
+        mtz.set_cell_for_all(gemmi.UnitCell(1e300, 10, 10, 90, 90, 90))
+        with self.assertRaises(RuntimeError):
+            m2c.write_cif_to_string(mtz)
+
     def test_4aap(self):
         def check_metadata(o, d):
             self.assertEqual(o.spacegroup.hm, 'P 32 2 1')
