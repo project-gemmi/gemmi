@@ -456,6 +456,11 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
 }
 
 std::string MonLib::relative_monomer_path(const std::string& code) {
+  // The code comes from residue names in coordinate files. It must not
+  // contain directory separators, otherwise (e.g. ../xyz) a file outside
+  // the monomer library would be read.
+  if (code.find_first_of("/\\") != std::string::npos)
+    fail("Invalid monomer code (contains a slash): " + code);
   std::string path;
   if (!code.empty()) {
     path += lower(code[0]);
