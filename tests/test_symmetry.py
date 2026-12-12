@@ -339,6 +339,22 @@ class TestSymmetry(unittest.TestCase):
         self.assertTrue(a == b)
         self.assertTrue(a is not b)
 
+    def test_sym_ops_list_is_a_copy(self):
+        gops = gemmi.SpaceGroup('P 21 21 21').operations()
+        ops = gops.sym_ops
+        # the assignment frees the C++ vector that an older list referred to
+        gops.sym_ops = [gemmi.Op('-x,-y,-z')]
+        self.assertEqual(len(gops), 1)
+        self.assertEqual(ops[0].triplet(), 'x,y,z')
+        # editing an element of the returned list does not change the group,
+        # assigning the edited list does
+        gops = gemmi.SpaceGroup('P 21 21 21').operations()
+        ops = gops.sym_ops
+        ops[1].tran = [0, 0, 0]
+        self.assertEqual(gops.sym_ops[1].triplet(), '-x+1/2,-y,z+1/2')
+        gops.sym_ops = ops
+        self.assertEqual(gops.sym_ops[1].triplet(), '-x,-y,z')
+
     def test_groupops(self):
         gops = gemmi.GroupOps([gemmi.Op(t) for t in ['x, y, z',
                                                      'x, -y, z+1/2',

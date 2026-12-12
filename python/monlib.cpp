@@ -68,7 +68,7 @@ void add_monlib(nb::module_& m) {
     .def_rw("name", &ChemMod::name)
     .def_rw("comp_id", &ChemMod::comp_id)
     .def_rw("group_id", &ChemMod::group_id)
-    .def_rw("atom_mods", &ChemMod::atom_mods)
+    .def_rw("atom_mods", &ChemMod::atom_mods, nb::rv_policy::copy)
     .def_rw("rt", &ChemMod::rt)
     .def("__repr__", [](const ChemMod& self) {
         return "<gemmi.ChemMod " + self.id + ">";
