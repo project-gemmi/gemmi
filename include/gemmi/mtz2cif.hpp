@@ -128,11 +128,14 @@ public:
   /// @param mtz2 Optional second MTZ dataset for anomalous comparison.
   /// @param staraniso_b Optional Starraniso B-tensor to include.
   /// @param os Output stream for CIF file.
+  /// @throws std::runtime_error if a number does not fit in the output line
+  ///         (e.g. a cell parameter of 1e300)
   void write_cif(const Mtz& mtz, const Mtz* mtz2,
                  SMat33<double>* staraniso_b, std::ostream& os);
   /// @brief Write XDS reflection data to CIF format.
   /// @param xds XDS_ASCII data to convert.
   /// @param os Output stream for CIF file.
+  /// @throws std::runtime_error if a cell parameter does not fit in the output line
   void write_cif_from_xds(const XdsAscii& xds, std::ostream& os) const;
 };
 

@@ -5,6 +5,7 @@ import shlex
 import shutil
 import sys
 import subprocess
+import tempfile
 import unittest
 try:
     import gemmi
@@ -182,6 +183,42 @@ metalc6      S   22Q A   1                CU   CU1 B 101     1555   6345  2.26
 metalc7      N   22Q B   1                CU   CU1 A 101     1555   6344  2.07
 metalc8      S   22Q B   1                CU   CU1 A 101     1555   6344  2.22
 ''')
+
+    def test_set_long_number(self):
+        # a coordinate that does not fit in the output field is an error
+        # (before: bytes after the 16-byte buffer were written to the output)
+        cif = """data_x
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_asym_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 C CA ALA A 1 %s 2.0 3.0 1.0 20.0 A 1
+"""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            inp = os.path.join(tmp_dir, 'in.cif')
+            out = os.path.join(tmp_dir, 'out.cif')
+            with open(inp, 'w') as f:
+                f.write(cif % '1.0')
+            subprocess.check_call([GEMMI_PROGRAM, 'set', '--shift=1 0 0',
+                                   inp, out])
+            with open(out) as f:
+                self.assertIn('ATOM 1 C CA ALA A 1 2.000 2.000 3.000', f.read())
+            with open(inp, 'w') as f:
+                f.write(cif % '1e20')
+            with self.assertRaises(subprocess.CalledProcessError):
+                subprocess.check_output([GEMMI_PROGRAM, 'set', '--shift=1 0 0',
+                                         inp, out], stderr=subprocess.STDOUT)
 
 if __name__ == '__main__':
     unittest.main()
