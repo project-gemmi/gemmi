@@ -26,13 +26,15 @@ namespace gemmi {
 #else
 # define GEMMI_ATTRIBUTE_FORMAT(fmt,va)
 #endif
-/// @brief snprintf-style string formatting (locale-independent, always zero-terminated)
-/// @details Uses stb_snprintf which ignores locale and guarantees zero-termination
-///          (hence the _z suffix). Signature follows snprintf.
-/// @param buf output character buffer
-/// @param count maximum number of characters to write (including terminator)
+/// @brief snprintf-style string formatting (locale-independent, zero-terminated)
+/// @details Uses stb_snprintf which ignores locale and, if count > 0, guarantees
+///          zero-termination (hence the _z suffix). Signature follows snprintf.
+/// @param buf output character buffer; not used (may be null) if count <= 0
+/// @param count maximum number of characters to write (including terminator);
+///              if count <= 0 nothing is written
 /// @param fmt printf-style format string
-/// @return number of characters written (not including the terminator), or negative on error
+/// @return length of the full formatted string (not including the terminator),
+///         as with snprintf: it is >= count if the output was truncated
 GEMMI_DLL int snprintf_z(char *buf, int count, char const *fmt, ...)
                                                          GEMMI_ATTRIBUTE_FORMAT(3,4);
 
@@ -70,7 +72,7 @@ inline std::string to_str(float d) {
 template<int Prec>
 std::string to_str_prec(double d) {
   static_assert(Prec >= 0 && Prec < 7, "unsupported precision");
-  char buf[16];
+  char buf[24];  // up to 17 bytes: -99999999.999999 + NUL
   int len = d > -1e8 && d < 1e8 ? sprintf_z(buf, "%.*f", Prec, d)
                                 : sprintf_z(buf, "%g", d);
   return std::string(buf, len > 0 ? len : 0);
