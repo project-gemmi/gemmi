@@ -454,7 +454,8 @@ class TestXdsAscii(unittest.TestCase):
                 f.write(xds_ascii(7, 3))
             xds = gemmi.read_xds_ascii(path)
             self.assertEqual(xds.data_size, 3)
-            self.assertEqual(list(xds.iset_array), [1, 1, 1])
+            if numpy is not None:  # iset_array needs NumPy
+                self.assertEqual(list(xds.iset_array), [1, 1, 1])
             # ITEM_ISET beyond the end of data lines: an error, not a loop
             # up to ITEM_ISET for every line (that took seconds per line)
             with open(path, 'w') as f:
