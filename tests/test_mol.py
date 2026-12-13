@@ -1484,6 +1484,50 @@ aln1 ref_a 1 1 3 3 1 1
                          [('covale1', 'A', '', 'A'),
                           ('covale1.1', 'A', '1', 'A')])
 
+    def _assembly_with_shifted_copy(self, st):
+        assembly = gemmi.Assembly('1')
+        gen = gemmi.Assembly.Gen()
+        gen.chains = ['A']
+        mat = gemmi.Mat33([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        for op_name, vec in (('1', gemmi.Vec3(0, 0, 0)), ('2', gemmi.Vec3(8, 0, 0))):
+            op = gemmi.Assembly.Operator()
+            op.name = op_name
+            op.transform = gemmi.Transform(mat, vec)
+            gen.operators.append(op)
+        assembly.generators.append(gen)
+        st.assemblies.append(assembly)
+
+    def test_assembly_connections_without_symmetry(self):
+        # Connections without symmetry information (Asu.Any) between atoms
+        # of the same asu are copied like Asu.Same ones.
+        how = gemmi.HowToNameCopiedChain.AddNumber
+        expected = [('covale1', 'A1', '', 'A1'), ('covale1.1', 'A2', '', 'A2')]
+        # no space group (e.g. a cryo-EM model)
+        st = self._ligand_with_same_asu_link()
+        st.connections[0].asu = gemmi.Asu.Any
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(self._connection_rows(st), expected)
+        self.assertEqual([c.asu for c in st.connections], [gemmi.Asu.Same] * 2)
+        # LINK record without the symmetry fields, crystal in P 1
+        atom = 'HETATM{:5d} {:4s} LIG A   1    {:8.3f}{:8.3f}{:8.3f}  1.00 20.00           C'
+        pdb = '\n'.join([
+            'CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1',
+            'LINK         C1  LIG A   1                 C2  LIG A   1',
+            atom.format(1, ' C1', 0.0, 0, 0),
+            atom.format(2, ' C2', 1.5, 0, 0),
+            'END', ''])
+        st = gemmi.read_pdb_string(pdb)
+        self.assertEqual([c.asu for c in st.connections], [gemmi.Asu.Any])
+        st.connections[0].name = 'covale1'
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(self._connection_rows(st), expected)
+        for conn in st.connections:
+            cra1 = st[0].find_cra(conn.partner1)
+            cra2 = st[0].find_cra(conn.partner2)
+            self.assertAlmostEqual(cra1.atom.pos.dist(cra2.atom.pos), 1.5)
+
     def test_assembly_with_removed_subchain(self):
         # the assembly refers to subchain C (a water) that is not in the model
         block = gemmi.cif.read_string(ASSEMBLY_WITH_WATER_ASYM)[0]
