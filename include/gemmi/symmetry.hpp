@@ -395,13 +395,15 @@ struct GroupOps {
   bool add_inversion() {
     size_t init_size = sym_ops.size();
     sym_ops.reserve(2 * init_size);
-    for (const Op& op : sym_ops) {
-      Op::Rot neg = op.negated_rot();
+    // Iterate by index: push_back() invalidates the end iterator of a range-for.
+    for (size_t i = 0; i != init_size; ++i) {
+      Op::Rot neg = sym_ops[i].negated_rot();
       if (find_by_rotation(neg)) {
         sym_ops.resize(init_size);
         return false;
       }
-      sym_ops.push_back({neg, op.tran, op.notation});
+      Op inv{neg, sym_ops[i].tran, sym_ops[i].notation};
+      sym_ops.push_back(inv);
     }
     return true;
   }
