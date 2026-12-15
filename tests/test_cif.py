@@ -465,5 +465,124 @@ class TestDictionary(unittest.TestCase):
         expected.insert(-1, 'string:15 [b2] value out of expected range: 10.5')
         self.assertEqual(msg_list, expected)
 
+    def test_validation_issues(self):
+        dic = full_path('mmcif_pdbx_v50_frag.dic')
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read(dic))
+        doc = cif.read_string("""
+            data_b3
+            _custom_tag 5
+            loop_
+            _atom_site.id
+            _atom_site.auth_asym_id
+            _atom_site.attached_hydrogens
+            1 A 1
+            2 'hey hey' -1
+            2 A -2
+            2 B 1
+        """)
+        issues = ddl.find_issues(doc)
+        Kind = cif.DdlIssue.Kind
+        self.assertEqual([(i.kind, i.is_error, i.tag, i.line, i.count) for i in issues],
+                         [(Kind.UnknownTag, False, '_custom_tag', -1, 1),
+                          (Kind.BadValue, True, '_atom_site.auth_asym_id', 4, 1),
+                          (Kind.BadValue, True, '_atom_site.attached_hydrogens', 4, 1),
+                          (Kind.DuplicatedKey, False, '_atom_site.id', -1, 2)])
+        self.assertEqual(issues[0].block, 'b3')
+        self.assertEqual(issues[0].examples, [])
+        self.assertEqual([(e.row, e.text) for e in issues[1].examples],
+                         [(1, 'hey hey')])
+        # only the first invalid value of an item in a loop is reported
+        self.assertEqual([(e.row, e.text) for e in issues[2].examples],
+                         [(1, '-1')])
+        self.assertEqual(issues[2].message, '_atom_site.attached_hydrogens: '
+                                            'value out of expected range: -1')
+        self.assertEqual([(e.row, e.text) for e in issues[3].examples],
+                         [(2, 'id=2'), (3, 'id=2')])
+        self.assertEqual(issues[3].message, 'category atom_site has 2 duplicated keys,'
+                                            ' first one:\n  id=2')
+        self.assertFalse(ddl.validate_cif(doc))
+        # issues in save frames are reported, but do not fail validation
+        doc_frame = cif.read_string('data_d\nsave_f\n'
+                                    '_atom_site.attached_hydrogens -1\nsave_\n')
+        frame_issues = ddl.find_issues(doc_frame)
+        self.assertEqual({(i.kind, i.is_error, i.block) for i in frame_issues},
+                         {(Kind.BadValue, False, 'f'),
+                          (Kind.MissingItem, False, 'f'),
+                          (Kind.MissingKey, False, 'f')})
+        self.assertTrue(ddl.validate_cif(doc_frame))
+        # max_per_item limits the stored examples, not the count
+        ddl.max_per_item = 1
+        issues = ddl.find_issues(doc)
+        self.assertEqual([(issues[3].count, len(issues[3].examples))], [(2, 1)])
+        ddl.max_per_item = 10
+
+    def test_validation_issues_missing_parent(self):
+        def find_issues(dic, text, max_per_item):
+            ddl = cif.Ddl(logger=(None, 0), print_unknown_tags=False,
+                          use_regex=False, use_mandatory=False,
+                          use_unique_keys=False, use_linked_groups=True)
+            ddl.read_ddl(cif.read_string(dic))
+            ddl.max_per_item = max_per_item
+            issues = ddl.find_issues(cif.read_string(text))
+            return sorted((i.kind, i.is_error, i.tag, i.count,
+                           [(e.row, e.text) for e in i.examples])
+                          for i in issues)
+        Kind = cif.DdlIssue.Kind
+        # _item_linked: nulls are skipped, a single value has row -1
+        item_linked = '''data_test
+            save__c.id
+            _item.name '_c.id'
+            loop_
+            _item_linked.child_name
+            _item_linked.parent_name
+            '_c.id'   '_p.id'
+            '_e.code' '_q.code'
+            save_'''
+        text = 'data_b loop_ _p.id 1 2 loop_ _c.id 1 3 ? 4 3 _q.code y _e.code x'
+        self.assertEqual(find_issues(item_linked, text, 10),
+                         [(Kind.MissingParent, False, '_c.id', 3,
+                           [(1, '3'), (3, '4'), (4, '3')]),
+                          (Kind.MissingParent, False, '_e.code', 1, [(-1, 'x')])])
+        self.assertEqual(find_issues(item_linked, text, 1),
+                         [(Kind.MissingParent, False, '_c.id', 3, [(1, '3')]),
+                          (Kind.MissingParent, False, '_e.code', 1, [(-1, 'x')])])
+        # _pdbx_item_linked_group_list
+        linked_group = '''data_test
+            loop_
+            _pdbx_item_linked_group_list.child_category_id
+            _pdbx_item_linked_group_list.link_group_id
+            _pdbx_item_linked_group_list.child_name
+            _pdbx_item_linked_group_list.parent_name
+            c 1 '_c.a' '_p.a'
+            c 1 '_c.b' '_p.b' '''
+        text = '''data_b loop_ _p.a _p.b 1 x 2 y
+                  loop_ _c.a _c.b 1 x 1 y 2 y ? ? 3 z'''
+        self.assertEqual(find_issues(linked_group, text, 10),
+                         [(Kind.MissingParent, False, '_c.a', 2,
+                           [(1, '1+y'), (4, '3+z')])])
+        self.assertEqual(find_issues(linked_group, text, 1),
+                         [(Kind.MissingParent, False, '_c.a', 2, [(1, '1+y')])])
+
+    def test_validation_category_without_key(self):
+        dic = cif.read_string("""data_test
+            save_x
+            _category.id x
+            _category.mandatory_code no
+            save_
+            save__x.a
+            _item.name '_x.a'
+            _item.category_id x
+            _item.mandatory_code no
+            save_""")
+        ddl = cif.Ddl(logger=(None, 0), print_unknown_tags=False,
+                      use_regex=False, use_mandatory=False)
+        ddl.read_ddl(dic)
+        # without _category_key.name every row has the same (empty) key,
+        # as in earlier versions
+        issues = ddl.find_issues(cif.read_string('data_b loop_ _x.a 1 1 2'))
+        self.assertEqual([(i.kind, i.tag, i.count) for i in issues],
+                         [(cif.DdlIssue.Kind.DuplicatedKey, '_x.a', 2)])
+
 if __name__ == '__main__':
     unittest.main()
