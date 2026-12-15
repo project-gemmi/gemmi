@@ -46,8 +46,8 @@ const option::Descriptor Usage[] = {
   { NoMandatory, 0, "", "no-mandatory", Arg::None,
     "  --no-mandatory  \tSkip checking if mandatory tags are present." },
   { Mandatory, 0, "", "mandatory", Arg::Required,
-    "  --mandatory=P  \tWhat is mandatory: archive (default) or deposition."
-    " Can be repeated." },
+    "  --mandatory=P  \tWhat is mandatory: archive (default), deposition"
+    " or the profiles in file P. Can be repeated." },
   { NoUniqueKeys, 0, "", "no-unique", Arg::None,
     "  --no-unique  \tSkip checking if category keys are unique." },
   { Parents, 0, "p", "", Arg::None,
@@ -270,14 +270,19 @@ int GEMMI_MAIN(int argc, char **argv) {
   }
   if (p.options[Mandatory]) {
     dict.mandatory_profiles.clear();
-    for (option::Option* opt = p.options[Mandatory]; opt; opt = opt->next()) {
-      std::string arg = opt->arg;
-      if (arg != "archive" && arg != "deposition") {
-        fprintf(stderr, "Unknown --mandatory: %s (expected archive or deposition)\n",
-                opt->arg);
-        return EXIT_FAILURE;
+    try {
+      for (option::Option* opt = p.options[Mandatory]; opt; opt = opt->next()) {
+        std::string arg = opt->arg;
+        if (arg == "archive" || arg == "deposition") {
+          dict.mandatory_profiles.push_back(arg);
+        } else {
+          for (std::string& name : dict.read_mandatory_profiles(gemmi::read_cif_gz(opt->arg)))
+            dict.mandatory_profiles.push_back(name);
+        }
       }
-      dict.mandatory_profiles.push_back(arg);
+    } catch (std::runtime_error& e) {
+      fprintf(stderr, "Error when reading mandatory profiles: %s\n", e.what());
+      return EXIT_FAILURE;
     }
   }
   std::map<std::string, cif::Block> ccd_map;

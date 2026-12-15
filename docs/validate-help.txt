@@ -15,8 +15,8 @@ Optional checks (when using DDL2):
   -c, --context        Check _pdbx_{category|item}_context.type.
   --no-regex           Skip regex checking
   --no-mandatory       Skip checking if mandatory tags are present.
-  --mandatory=P        What is mandatory: archive (default) or deposition. Can
-                       be repeated.
+  --mandatory=P        What is mandatory: archive (default), deposition or the
+                       profiles in file P. Can be repeated.
   --no-unique          Skip checking if category keys are unique.
   -p                   Check if parent items are present.
   --deposition-values  Check values against _pdbx_item_type.code,

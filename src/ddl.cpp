@@ -334,7 +334,77 @@ struct Ddl::Sink {
 };
 
 namespace {
-enum class ProfileBase { Archive, Deposition };
+
+enum class ProfileBase { None, Archive, Deposition };
+
+ProfileBase profile_base(const std::string& name) {
+  if (name == "archive")
+    return ProfileBase::Archive;
+  if (name == "deposition")
+    return ProfileBase::Deposition;
+  if (name == "none")
+    return ProfileBase::None;
+  fail("unknown base of mandatory profile: ", name,
+       " (expected archive, deposition or none)");
+}
+
+Requirement read_requirement(const std::string& raw, bool allow_value) {
+  std::string code = gemmi::to_lower(cif::as_string(raw));
+  if (code == "no")
+    return Requirement::No;
+  if (code == "yes")
+    return Requirement::Yes;
+  if (code == "value" && allow_value)
+    return Requirement::Value;
+  fail("wrong mandatory_code in mandatory profile: ", code);
+}
+
+} // anonymous namespace
+
+void Ddl::add_mandatory_profile(MandatoryProfile profile) {
+  if (profile.name.empty() || profile.name == "archive" ||
+      profile.name == "deposition" || profile.name == "none")
+    fail("mandatory profile can't be named '", profile.name, "'");
+  for (const MandatoryProfile& p : profiles_)
+    if (p.name == profile.name)
+      fail("mandatory profile ", profile.name, " is already defined");
+  profile_base(profile.base);  // check the name
+  std::map<std::string, Requirement> items;
+  for (const auto& it : profile.items) {
+    std::string tag = to_lower(it.first);
+    if (!find_rules(tag))
+      fail("mandatory profile ", profile.name, ": ", it.first, " is not in the dictionary");
+    items.emplace(tag, it.second);
+  }
+  profile.items = std::move(items);
+  for (std::string& cat : profile.categories) {
+    if (!cat.empty() && cat[0] == '_')
+      cat.erase(0, 1);
+    cat = to_lower(cat);
+    if (!find_rules(cat))
+      fail("mandatory profile ", profile.name, ": category ", cat,
+           " is not in the dictionary");
+  }
+  profiles_.push_back(std::move(profile));
+}
+
+std::vector<std::string> Ddl::read_mandatory_profiles(const cif::Document& doc) {
+  std::vector<std::string> names;
+  for (const cif::Block& cb : doc.blocks) {
+    cif::Block& block = const_cast<cif::Block&>(cb);
+    MandatoryProfile profile;
+    profile.name = block.name;
+    if (const std::string* base = block.find_value("_gemmi_profile.base"))
+      profile.base = cif::as_string(*base);
+    for (auto row : block.find("_gemmi_profile_item.", {"name", "mandatory_code"}))
+      profile.items[row.str(0)] = read_requirement(row[1], true);
+    for (auto row : block.find("_gemmi_profile_category.", {"id", "mandatory_code"}))
+      if (read_requirement(row[1], false) == Requirement::Yes)
+        profile.categories.push_back(row.str(0));
+    add_mandatory_profile(std::move(profile));
+    names.push_back(block.name);
+  }
+  return names;
 }
 
 void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
@@ -342,38 +412,53 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
   struct Profile {
     const std::string* name;
     ProfileBase base;
+    const MandatoryProfile* user;
   };
   static const std::string archive_name = "archive", deposition_name = "deposition";
   std::vector<Profile> profiles;
   for (const std::string& name : mandatory_profiles) {
-    if (name == archive_name)
-      profiles.push_back({&archive_name, ProfileBase::Archive});
-    else if (name == deposition_name)
-      profiles.push_back({&deposition_name, ProfileBase::Deposition});
-    else
-      fail("unknown mandatory profile: ", name);
+    if (name == archive_name) {
+      profiles.push_back({&archive_name, ProfileBase::Archive, nullptr});
+    } else if (name == deposition_name) {
+      profiles.push_back({&deposition_name, ProfileBase::Deposition, nullptr});
+    } else {
+      auto it = std::find_if(profiles_.begin(), profiles_.end(),
+                             [&](const MandatoryProfile& p) { return p.name == name; });
+      if (it == profiles_.end())
+        fail("unknown mandatory profile: ", name);
+      profiles.push_back({&it->name, profile_base(it->base), &*it});
+    }
   }
   if (profiles.empty())
     return;
 
-  // is an item with lower-case tag and _item.mandatory_code mc0 required;
-  // sets *explicit_no if the profile itself says no for this item
-  auto required = [&](const Profile& p, const std::string& tag, char mc0,
-                      bool* explicit_no) {
+  // requirement of an item with lower-case tag and _item.mandatory_code mc0;
+  // sets *explicit_no if the profile itself says No for this item
+  auto requirement = [&](const Profile& p, const std::string& tag, char mc0,
+                         bool* explicit_no) {
     *explicit_no = false;
+    if (p.user) {
+      auto it = p.user->items.find(tag);
+      if (it != p.user->items.end()) {
+        *explicit_no = (it->second == Requirement::No);
+        return it->second;
+      }
+    }
     if (p.base == ProfileBase::Deposition) {
       auto it = deposition_codes_.find(tag);
       if (it != deposition_codes_.end()) {
         *explicit_no = (it->second == 'n');
-        return it->second == 'y';
+        return it->second == 'y' ? Requirement::Yes : Requirement::No;
       }
     }
-    return mc0 == 'y';
+    if (p.base == ProfileBase::None)
+      return Requirement::No;
+    return mc0 == 'y' ? Requirement::Yes : Requirement::No;
   };
   // suffix of messages: names of the profiles, omitted if only "archive"
   // is checked (the messages are then the same as before profiles existed)
   const bool only_archive = profiles.size() == 1 &&
-                            profiles[0].base == ProfileBase::Archive;
+                            profiles[0].base == ProfileBase::Archive && !profiles[0].user;
   auto suffix = [&](const std::string& names) {
     return only_archive ? std::string() : " (" + names + ")";
   };
@@ -427,16 +512,29 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
           continue;
         const std::string& tag = i->first;
         bool present = gemmi::in_vector(tag.substr(n), cat_items.second);
-        std::string need_item;
+        std::string need_item, need_value;
         for (const Profile& p : profiles) {
           bool explicit_no;
-          if (required(p, tag, mc0, &explicit_no))
+          Requirement req = requirement(p, tag, mc0, &explicit_no);
+          if (req != Requirement::No)
             add_name(need_item, *p.name);
+          if (req == Requirement::Value)
+            add_name(need_value, *p.name);
         }
-        if (!present && !need_item.empty())
+        if (!present && !need_item.empty()) {
           sink.add(DdlIssue::Kind::MissingItem, true, b, tag, -1,
                    cat("missing mandatory tag: ", tag, suffix(need_item)),
                    Log::Plain, need_item);
+        } else if (present && !need_value.empty()) {
+          cif::Column col = const_cast<cif::Block&>(b).find_values(tag);
+          size_t n_null = std::count_if(col.begin(), col.end(),
+                                        [](const std::string& v) { return cif::is_null(v); });
+          if (n_null != 0)
+            sink.add(DdlIssue::Kind::MissingValue, true, b, tag, col.item()->line_number,
+                     cat("mandatory tag without value: ", tag, " (", n_null, " of ",
+                         col.length(), " values are ? or .)", suffix(need_value)),
+                     Log::Located, need_value);
+        }
       }
     }
     // check key items
@@ -452,7 +550,7 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
       std::string need_key;
       for (const Profile& p : profiles) {
         bool explicit_no;
-        required(p, key, 'y', &explicit_no);
+        requirement(p, key, 'y', &explicit_no);
         if (!explicit_no)
           add_name(need_key, *p.name);
       }
@@ -462,6 +560,20 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
                  Log::Plain, need_key);
     }
   }
+
+  // categories required by user profiles, only in data blocks
+  if (sink.in_frame)
+    return;
+  std::map<std::string, std::string> missing_categories;
+  for (const Profile& p : profiles)
+    if (p.user)
+      for (const std::string& cat_name : p.user->categories)
+        if (categories.find(gemmi::cat("_", cat_name, '.')) == categories.end())
+          add_name(missing_categories[cat_name], *p.name);
+  for (const auto& mc : missing_categories)
+    sink.add(DdlIssue::Kind::MissingCategory, true, b, "", -1,
+             cat("missing mandatory category: ", mc.first, suffix(mc.second)),
+             Log::Plain, mc.second);
 }
 
 void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block,
