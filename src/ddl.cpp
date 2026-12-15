@@ -206,14 +206,16 @@ public:
           break;
         }
       if (!matches) {
-        *msg = "value out of expected range: " + value;
+        if (msg)
+          *msg = "value out of expected range: " + value;
         return false;
       }
     }
     if (!enumeration_.empty() && !validate_enumeration(value, msg))
       return false;
     if (re_ && !std::regex_match(cif::as_string(value), *re_)) {
-      *msg = value + " does not match the " + type_code_ + " regex";
+      if (msg)
+        *msg = value + " does not match the " + type_code_ + " regex";
       return false;
     }
     return true;
@@ -687,19 +689,44 @@ bool Ddl::check_block(const cif::Block& b, Sink& sink) const {
     if (print_unknown_tags)
       sink.add(Kind::UnknownTag, false, b, tag, -1, "unknown tag " + tag, Log::Plain);
   };
-  // validates one column of a loop; only the first invalid value is reported
+  // validates one column of a loop; invalid values give one grouped issue
   auto check_column = [&](const cif::Item& item, size_t col, const std::string& tag,
                           auto& rules) {
     const cif::Loop& loop = item.loop;
     const size_t ncol = loop.tags.size();
-    for (size_t j = col; j < loop.values.size(); j += ncol)
-      if (!rules.validate_value(loop.values[j], &msg)) {
-        DdlIssue issue = Sink::make(Kind::BadValue, true, b, tag, item.line_number,
-                                    cat(tag, ": ", msg));
-        sink.add_example(issue, int(j / ncol), cif::as_string(loop.values[j]));
-        sink.add(std::move(issue), Log::Located);
-        break; // stop after first error to avoid clutter
+    DdlIssue issue = Sink::make(Kind::BadValue, true, b, tag, item.line_number, "");
+    size_t n_bad = 0;
+    for (size_t j = col; j < loop.values.size(); j += ncol) {
+      // messages are needed only for the issue and for logged values
+      bool shown = n_bad < sink.max_examples;
+      if (rules.validate_value(loop.values[j], shown ? &msg : nullptr))
+        continue;
+      ++n_bad;
+      if (!shown)
+        continue;
+      std::string bad_msg = cat(tag, ": ", msg);
+      if (n_bad == 1) {
+        issue.message = bad_msg;
+      } else {
+        // the list of allowed values is given only with the first invalid value
+        size_t nl = bad_msg.find('\n');
+        if (nl != std::string::npos) {
+          bad_msg.resize(nl);
+          if (bad_msg.back() == ':')
+            bad_msg.pop_back();
+          bad_msg += " (see above)";
+        }
       }
+      sink.log(Log::Located, b.name, item.line_number, bad_msg);
+      sink.add_example(issue, int(j / ncol), cif::as_string(loop.values[j]));
+    }
+    if (n_bad != 0) {
+      if (n_bad > sink.max_examples)
+        sink.log(Log::Located, b.name, item.line_number,
+                 cat(tag, ": ... and ", n_bad - sink.max_examples, " more"));
+      issue.count = int(n_bad);
+      sink.add(std::move(issue), Log::None);
+    }
   };
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {

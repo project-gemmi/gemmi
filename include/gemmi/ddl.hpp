@@ -91,8 +91,9 @@ struct GEMMI_DLL Ddl {
   /// If true, checks that unique key values don't repeat.
   bool use_unique_keys = true;
 
-  /// How many occurrences of a repeated problem (e.g. duplicated keys in
-  /// one loop) are stored in DdlIssue::examples; 0 means all.
+  /// How many occurrences of a repeated problem (e.g. invalid values of one
+  /// item) are logged and stored in DdlIssue::examples; 0 means all.
+  /// The rest is logged as a count. 1 gives one message per item.
   int max_per_item = 10;
 
   /// Use PDBx deposition-specific validation checks.
@@ -161,10 +162,12 @@ struct GEMMI_DLL Ddl {
   /// as an error. Unknown tags, duplicated keys and missing parents are
   /// reported, but do not change the result.
   ///
-  /// In a loop, only the first invalid value of each item is reported.
-  /// Duplicated keys and missing parents are logged as a count with the first
-  /// occurrence; issues gets one DdlIssue for them, with the count and up to
-  /// max_per_item examples.
+  /// All values are checked. Invalid values of one item are logged up to
+  /// max_per_item times, followed by the count of the rest; issues gets one
+  /// DdlIssue per item, with the count and up to max_per_item examples.
+  /// For an enumeration, the allowed values are listed only with the first
+  /// invalid value of an item. Duplicated keys and missing parents are logged
+  /// as a count with the first occurrence.
   ///
   /// @param b      The CIF block to validate
   /// @param source Source identifier for error messages (e.g., block name or filename)

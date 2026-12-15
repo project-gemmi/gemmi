@@ -486,15 +486,14 @@ class TestDictionary(unittest.TestCase):
         self.assertEqual([(i.kind, i.is_error, i.tag, i.line, i.count) for i in issues],
                          [(Kind.UnknownTag, False, '_custom_tag', -1, 1),
                           (Kind.BadValue, True, '_atom_site.auth_asym_id', 4, 1),
-                          (Kind.BadValue, True, '_atom_site.attached_hydrogens', 4, 1),
+                          (Kind.BadValue, True, '_atom_site.attached_hydrogens', 4, 2),
                           (Kind.DuplicatedKey, False, '_atom_site.id', -1, 2)])
         self.assertEqual(issues[0].block, 'b3')
         self.assertEqual(issues[0].examples, [])
         self.assertEqual([(e.row, e.text) for e in issues[1].examples],
                          [(1, 'hey hey')])
-        # only the first invalid value of an item in a loop is reported
         self.assertEqual([(e.row, e.text) for e in issues[2].examples],
-                         [(1, '-1')])
+                         [(1, '-1'), (2, '-2')])
         self.assertEqual(issues[2].message, '_atom_site.attached_hydrogens: '
                                             'value out of expected range: -1')
         self.assertEqual([(e.row, e.text) for e in issues[3].examples],
@@ -516,6 +515,55 @@ class TestDictionary(unittest.TestCase):
         issues = ddl.find_issues(doc)
         self.assertEqual([(issues[3].count, len(issues[3].examples))], [(2, 1)])
         ddl.max_per_item = 10
+
+        # 12 invalid values of one item: one issue with count 12;
+        # max_per_item limits the logged values and the examples
+        rows = ''.join('%d A -1\n' % n for n in range(1, 13))
+        doc = cif.read_string('data_b4\nloop_\n_atom_site.id\n'
+                              '_atom_site.auth_asym_id\n'
+                              '_atom_site.attached_hydrogens\n' + rows)
+        for max_per_item, n_logged, n_examples in [(10, 11, 10), (0, 12, 12),
+                                                   (1, 2, 1)]:
+            msg_list = []
+            ddl.set_logger(lambda msg: msg_list.append(msg))
+            ddl.max_per_item = max_per_item
+            issues = ddl.find_issues(doc)
+            self.assertEqual([(i.kind, i.count) for i in issues], [(Kind.BadValue, 12)])
+            self.assertEqual(len(issues[0].examples), n_examples)
+            self.assertEqual(len(msg_list), n_logged)
+        self.assertEqual(msg_list, [
+            'string:2 [b4] _atom_site.attached_hydrogens: '
+            'value out of expected range: -1',
+            'string:2 [b4] _atom_site.attached_hydrogens: ... and 11 more'])
+
+    def test_validation_enumeration_logged_once(self):
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read_string("""
+            data_pet_species
+              _name '_pet_species'
+              _type char
+              loop_ _enumeration  parrot cat dog
+            data_pet_id
+              _name '_pet_id'
+              _type numb
+        """))
+        doc = cif.read_string('data_pets\nloop_ _pet_id _pet_species\n'
+                              '1 hippo\n2 cat\n3 snake\n')
+        msg_list = []
+        ddl.set_logger(lambda msg: msg_list.append(msg))
+        issues = ddl.find_issues(doc)
+        self.assertEqual(msg_list, [
+            'string:2 [pets] _pet_species: hippo is not one of the allowed values:'
+            '\n  parrot\n  cat\n  dog',
+            'string:2 [pets] _pet_species: snake is not one of the allowed values'
+            ' (see above)'])
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].count, 2)
+        self.assertEqual(issues[0].message,
+                         '_pet_species: hippo is not one of the allowed values:'
+                         '\n  parrot\n  cat\n  dog')
+        self.assertEqual([(e.row, e.text) for e in issues[0].examples],
+                         [(0, 'hippo'), (2, 'snake')])
 
 if __name__ == '__main__':
     unittest.main()
