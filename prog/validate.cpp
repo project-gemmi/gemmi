@@ -8,6 +8,7 @@
 #include "validate_mon.h"  // for check_monomer_doc
 #include <stdio.h>
 #include <stdexcept>  // for std::runtime_error
+#include <algorithm>  // for max
 
 #ifdef GEMMI_ANALYZE_RULES
 # include "gemmi/cif.hpp"
@@ -22,7 +23,7 @@ namespace cif = gemmi::cif;
 namespace {
 
 enum OptionIndex {
-  Quiet=4, Fast, Stat, Context, Ddl, NoRegex, NoMandatory, NoUniqueKeys,
+  Quiet=4, Fast, Stat, Context, Ddl, MaxPerItem, NoRegex, NoMandatory, NoUniqueKeys,
   Parents, Depo, Recurse, Monomer, Zscore, Ccd, AuditDate
 };
 const option::Descriptor Usage[] = {
@@ -37,6 +38,9 @@ const option::Descriptor Usage[] = {
   { Recurse, 0, "r", "recursive", Arg::None,
     "  -r, --recursive  \tRecurse directories and process all CIF files." },
   { Ddl, 0, "d", "ddl", Arg::Required, "  -d, --ddl=PATH  \tDDL for validation." },
+  { MaxPerItem, 0, "", "max-per-item", Arg::Int,
+    "  --max-per-item=N  \tShow at most N invalid values of an item"
+    " (default: 10, or all with -v; 0: all)." },
 
   { NoOp, 0, "", "", Arg::None, "\nOptional checks (when using DDL2):" },
   { Context, 0, "c", "context", Arg::None,
@@ -253,6 +257,10 @@ int GEMMI_MAIN(int argc, char **argv) {
   dict.use_deposition_checks = p.options[Depo];
   dict.use_mandatory = !p.options[NoMandatory];
   dict.use_unique_keys = !p.options[NoUniqueKeys];
+  if (p.options[MaxPerItem])
+    dict.max_per_item = std::max(0, std::atoi(p.options[MaxPerItem].arg));
+  else if (p.options[Verbose])
+    dict.max_per_item = 0;
   if (p.options[Ddl]) {
     try {
       for (option::Option* ddl = p.options[Ddl]; ddl; ddl = ddl->next())

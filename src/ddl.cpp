@@ -426,14 +426,15 @@ public:
   bool has_regex() const { return re_ != nullptr; }
 
   // takes raw value
-  bool validate_value(const std::string& value, std::string& msg) const {
+  bool validate_value(const std::string& value, std::string* msg) const {
     if (cif::is_null(value))
       return true;
     double x = 0;
     if (!range_.empty() || (is_float_ && !simple_decimal(value)))
       x = cif::as_number(value);
     if (is_float_ && std::isnan(x)) {
-      msg = "expected number, got: " + value;
+      if (msg)
+        *msg = "expected number, got: " + value;
       return false;
     }
     if (!range_.empty()) {
@@ -445,25 +446,29 @@ public:
           break;
         }
       if (!matches) {
-        msg = "value out of expected range: " + value;
+        if (msg)
+          *msg = "value out of expected range: " + value;
         return false;
       }
     }
     if (!enumeration_.empty() && !validate_enumeration(value, msg))
       return false;
     if (re_ && !std::regex_match(cif::as_string(value), *re_)) {
-      msg = value + " does not match the " + type_code_ + " regex";
+      if (msg)
+        *msg = value + " does not match the " + type_code_ + " regex";
       return false;
     }
     return true;
   }
 
-  bool validate_enumeration(const std::string& val, std::string& msg) const {
+  bool validate_enumeration(const std::string& val, std::string* msg) const {
     if (value_in_enumeration(val, enumeration_, icase_))
       return true;
-    msg = val + " is not one of the allowed values:";
-    for (const std::string& e : enumeration_)
-      msg += "\n\t" + e;
+    if (msg) {
+      *msg = val + " is not one of the allowed values:";
+      for (const std::string& e : enumeration_)
+        *msg += "\n\t" + e;
+    }
     return false;
   }
 
@@ -1141,24 +1146,54 @@ bool Ddl::check_block(const cif::Block& b, Sink& sink) const {
     if (print_unknown_tags)
       sink.add(Kind::UnknownTag, false, b, tag, -1, "unknown tag " + tag, Log::Plain);
   };
-  // reports msg for the j-th value of a loop
-  auto bad_value = [&](const cif::Item& item, size_t j, const std::string& tag) {
-    const cif::Loop& loop = item.loop;
-    DdlIssue issue = Sink::make(Kind::BadValue, true, b, tag, item.line_number,
-                                cat(tag, ": ", msg));
-    sink.add_example(issue, int(j / loop.tags.size()), cif::as_string(loop.values[j]));
-    sink.add(std::move(issue), Log::Located);
-  };
-  // validates one column of a loop (DDL1); only the first invalid value is reported
+  // validates one column of a loop; invalid values give one grouped issue
   auto check_column = [&](const cif::Item& item, size_t col, const std::string& tag,
-                          auto& rules) {
+                          auto& rules, bool hash_values) {
     const cif::Loop& loop = item.loop;
     const size_t ncol = loop.tags.size();
-    for (size_t j = col; j < loop.values.size(); j += ncol)
-      if (!rules.validate_value(loop.values[j], &msg)) {
-        bad_value(item, j, tag);
-        break; // stop after first error to avoid clutter
+    DdlIssue issue = Sink::make(Kind::BadValue, true, b, tag, item.line_number, "");
+    size_t n_bad = 0;
+    // Repeated codes need not be adjacent. Valid values are borrowed only while
+    // nothing is logged: the logger may change the loop.
+    const std::string* valid[256] = {};
+    for (size_t j = col; j < loop.values.size(); j += ncol) {
+      const std::string& value = loop.values[j];
+      size_t slot = hash_values ? std::hash<std::string>{}(value) % 256 : 0;
+      if (valid[slot] && *valid[slot] == value)
+        continue;
+      // messages are needed only for the issue and for logged values
+      bool shown = n_bad < sink.max_examples;
+      if (rules.validate_value(value, shown ? &msg : nullptr)) {
+        valid[slot] = &value;
+        continue;
       }
+      ++n_bad;
+      if (!shown)
+        continue;
+      std::fill(std::begin(valid), std::end(valid), nullptr);
+      std::string bad_msg = cat(tag, ": ", msg);
+      if (n_bad == 1) {
+        issue.message = bad_msg;
+      } else {
+        // the list of allowed values is given only with the first invalid value;
+        // the value itself can have newlines (text field), so find the list
+        static const std::string list_start = " is not one of the allowed values:";
+        size_t pos = bad_msg.rfind(list_start);
+        if (pos != std::string::npos) {
+          bad_msg.resize(pos + list_start.size() - 1);  // without ':' and the list
+          bad_msg += " (see above)";
+        }
+      }
+      sink.add_example(issue, int(j / ncol), cif::as_string(value));
+      sink.log(Log::Located, b.name, item.line_number, bad_msg);
+    }
+    if (n_bad != 0) {
+      if (n_bad > sink.max_examples)
+        sink.log(Log::Located, b.name, item.line_number,
+                 cat(tag, ": ... and ", n_bad - sink.max_examples, " more"));
+      issue.count = int(n_bad);
+      sink.add(std::move(issue), Log::None);
+    }
   };
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {
@@ -1180,7 +1215,7 @@ bool Ddl::check_block(const cif::Block& b, Sink& sink) const {
           if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
             err(Kind::WrongContext, item, tag, tag + bad_ctx);
         Ddl2Rules rules(*dict_block, this, tag);
-        if (!rules.validate_value(item.pair[1], msg))
+        if (!rules.validate_value(item.pair[1], &msg))
           err(Kind::BadValue, item, tag, msg);
       }
     } else if (item.type == cif::ItemType::Loop) {
@@ -1197,28 +1232,14 @@ bool Ddl::check_block(const cif::Block& b, Sink& sink) const {
           Ddl1Rules rules(*dict_block);
           if (rules.is_list() == Trinary::No)
             err(Kind::WrongLoop, item, tag, tag + " in list");
-          check_column(item, i, tag, rules);
+          check_column(item, i, tag, rules, false);
         } else {
           if (use_context)
             if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
               err(Kind::WrongContext, item, tag, tag + bad_ctx);
           Ddl2Rules rules(*dict_block, this, tag);
-          if (!rules.has_checks())
-            continue;
-          // Repeated codes need not be adjacent. Borrow values only until
-          // the first error, when the logger may change the loop.
-          const std::string* valid[256] = {};
-          for (size_t j = i; j < item.loop.values.size(); j += ncol) {
-            const std::string& value = item.loop.values[j];
-            size_t slot = rules.has_regex() ? std::hash<std::string>{}(value) % 256 : 0;
-            if (valid[slot] && *valid[slot] == value)
-              continue;
-            if (!rules.validate_value(value, msg)) {
-              bad_value(item, j, tag);
-              break; // stop after first error to avoid clutter
-            }
-            valid[slot] = &value;
-          }
+          if (rules.has_checks())
+            check_column(item, i, tag, rules, rules.has_regex());
         }
       }
     } else if (item.type == cif::ItemType::Frame) {

@@ -1810,6 +1810,9 @@ The logger is set in the constructor and can be changed at any point:
   >>> validator.validate_cif(cif.read_string(pet_example))
   False
 
+All values are checked. If one item has many invalid values,
+only the first 10 are logged, followed by the count of the rest
+(`max_per_item` changes this number; 0 means all).
 To get the problems as a list, rather than as messages, use `find_issues()`.
 It validates the document in the same way as `validate_cif()`
 and returns a list of `DdlIssue` objects:
@@ -1821,12 +1824,10 @@ and returns a list of `DdlIssue` objects:
   BadValue True _pet_species 2 1
   BadValue True _pet_weight 2 1
 
-Repeated problems are grouped: the duplicated keys of one loop make one issue,
-as do the missing parents of one item
-(of the invalid values of one item in a loop, only the first is reported).
+Repeated problems are grouped: all invalid values of one item make one issue,
+as do the duplicated keys of one loop and the missing parents of one item.
 `count` is the number of occurrences and `examples` lists the first ones
-(at most `max_per_item`, 10 by default; 0 means all),
-each with its `row` in the loop and its `text`.
+(at most `max_per_item`), each with its `row` in the loop and its `text`.
 Each issue also has `block` (the block name) and `message`
 (the message that is logged; for grouped issues it gives the count
 and the first occurrence).
