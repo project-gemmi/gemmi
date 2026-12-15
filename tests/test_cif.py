@@ -731,10 +731,72 @@ save_
         self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
                          (False, ['[a] missing mandatory tag: _thing.name']))
 
-        # an unknown profile is an error
+        # user profiles
+        names = ddl.read_mandatory_profiles(cif.read_string("""\
+data_progx
+_gemmi_profile.base none
+loop_
+_gemmi_profile_item.name
+_gemmi_profile_item.mandatory_code
+'_thing.size' value
+loop_
+_gemmi_profile_category.id
+_gemmi_profile_category.mandatory_code
+other yes
+data_nokey
+loop_
+_gemmi_profile_item.name
+_gemmi_profile_item.mandatory_code
+'_thing.id' no
+"""))
+        self.assertEqual(names, ['progx', 'nokey'])
+        ddl.mandatory_profiles = ['progx']
+        doc_text = 'data_a\nloop_ _thing.id _thing.size\n1 5\n2 ?\n3 .\n'
+        self.assertEqual(messages(ddl, doc_text), (False, [
+            'string:2 [a] mandatory tag without value: _thing.size'
+            ' (2 of 3 values are ? or .) (progx)',
+            '[a] missing mandatory category: other (progx)']))
+        self.assertEqual(messages(ddl, 'data_a _thing.size 5 _other.id 1'),
+                         (False, ['[a] missing category key: _thing.id (progx)']))
+        # tags are case-insensitive, in profiles and in files
+        ddl.read_mandatory_profiles(cif.read_string(
+            "data_mixed _gemmi_profile.base none loop_ _gemmi_profile_item.name "
+            "_gemmi_profile_item.mandatory_code '_THING.mixed_case' value"))
+        ddl.mandatory_profiles = ['mixed']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.MIXED_case ?'),
+                         (False, ['string:1 [a] mandatory tag without value: '
+                                  '_thing.mixed_case (1 of 1 values are ? or .) (mixed)']))
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.MIXED_case x'),
+                         (True, []))
+        # a profile that says no for a key item excuses the missing key
+        ddl.mandatory_profiles = ['nokey']
+        self.assertEqual(messages(ddl, 'data_a _thing.name x'), (True, []))
+
+        # errors
         ddl.mandatory_profiles = ['unknown']
         with self.assertRaises(RuntimeError):
             ddl.validate_cif(cif.read_string('data_a _thing.id 1'))
+        bad_profiles = [
+            'data_p1 loop_ _gemmi_profile_item.name '
+            '_gemmi_profile_item.mandatory_code "_thing.colour" yes',
+            'data_p2 loop_ _gemmi_profile_item.name '
+            '_gemmi_profile_item.mandatory_code "_thing.size" maybe',
+            'data_p3 loop_ _gemmi_profile_category.id '
+            '_gemmi_profile_category.mandatory_code other value',
+            'data_p4 _gemmi_profile.base everything',
+            'data_progx _gemmi_profile.base none',
+            'data_archive _gemmi_profile.base none',
+            # an item given twice, also in different case
+            'data_p5 loop_ _gemmi_profile_item.name _gemmi_profile_item.mandatory_code'
+            ' "_thing.size" yes "_thing.size" no',
+            'data_p6 loop_ _gemmi_profile_item.name _gemmi_profile_item.mandatory_code'
+            ' "_thing.size" yes "_THING.SIZE" no',
+        ]
+        for text in bad_profiles:
+            with self.assertRaises(RuntimeError):
+                ddl.read_mandatory_profiles(cif.read_string(text))
+        # a document without blocks has no profiles
+        self.assertEqual(ddl.read_mandatory_profiles(cif.read_string('# none')), [])
 
 if __name__ == '__main__':
     unittest.main()

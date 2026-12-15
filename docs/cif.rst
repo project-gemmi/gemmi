@@ -1893,24 +1893,49 @@ If an item is *mandatory*, it only means that if its category is present,
 the tag must also be present, but its value can be unknown or n/a.
 
 What is mandatory also depends on the purpose of the file: a released
-PDB entry and a file being deposited have different requirements.
-`Ddl` checks the mandatory items of one or more
+PDB entry, a file being deposited and the input of a particular program
+have different requirements. `Ddl` checks the mandatory items of one or more
 *mandatory profiles*, listed in its `mandatory_profiles` property:
 
 * `archive` (the default) -- `_item.mandatory_code` from the dictionary,
 * `deposition` -- `_pdbx_item.mandatory_code`, which the PDBx/mmCIF
-  dictionary gives for some items, and `_item.mandatory_code` otherwise.
+  dictionary gives for some items, and `_item.mandatory_code` otherwise,
+* user-defined profiles, read from a CIF file with one profile per block:
 
+.. code-block:: none
+
+  data_programX
+  _gemmi_profile.base  archive
+  loop_
+  _gemmi_profile_item.name
+  _gemmi_profile_item.mandatory_code
+  '_cell.length_a'  value
+  '_exptl.method'   no
+  loop_
+  _gemmi_profile_category.id
+  _gemmi_profile_category.mandatory_code
+  atom_site  yes
+
+A user profile starts from `archive`, `deposition` or `none` (no item is
+mandatory, apart from category keys) and changes the items listed in it to `no`, `yes` (the item
+must be present, but it can be `?` or `.`) or `value` (the item must be
+present and none of its values can be `?` or `.`).
+As above, an item is required only if its category is present.
+The categories listed in a profile must be present in every data block.
 A category key is required unless the profile says `no` for it
 (as `deposition` does for a few keys).
+Item names must be quoted -- a value that starts with `_` would be read as a tag.
+The items and categories of a profile must be defined in the dictionary,
+so read the dictionaries first:
 
 .. code-block:: python
 
-  validator.mandatory_profiles = ['archive', 'deposition']  # assign, don't append
+  validator.read_mandatory_profiles(cif.read('programX.cif'))  # -> ['programX']
+  validator.mandatory_profiles = ['archive', 'programX']  # assign, don't append
 
 When more than one profile is checked, each message names the profiles
 that require the item. In `gemmi validate`, profiles are chosen with
-`--mandatory=deposition` (the option can be repeated).
+`--mandatory=deposition` or `--mandatory=FILE` (the option can be repeated).
 This is independent of `--deposition-values`, which uses the deposition
 types, ranges and enumerations.
 

@@ -473,6 +473,8 @@ void add_cif(nb::module_& cif) {
     .value("MissingKey", DdlIssue::Kind::MissingKey)
     .value("DuplicatedKey", DdlIssue::Kind::DuplicatedKey)
     .value("MissingParent", DdlIssue::Kind::MissingParent)
+    .value("MissingValue", DdlIssue::Kind::MissingValue)
+    .value("MissingCategory", DdlIssue::Kind::MissingCategory)
     ;
   ddl_issue
     .def_ro("kind", &DdlIssue::kind)
@@ -510,6 +512,7 @@ void add_cif(nb::module_& cif) {
     .def_rw("max_per_item", &Ddl::max_per_item)
     // returns a copy: assign a new list, appending to it has no effect
     .def_rw("mandatory_profiles", &Ddl::mandatory_profiles)
+    .def("read_mandatory_profiles", &Ddl::read_mandatory_profiles, nb::arg("doc"))
     .def("set_logger", [](Ddl& self, gemmi::Logger&& logger) { self.logger = std::move(logger); })
     .def("read_ddl", [](Ddl& self, Document& doc) {
         self.read_ddl(std::move(doc));
