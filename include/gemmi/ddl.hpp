@@ -47,6 +47,9 @@ struct DdlIssue {
   /// The first occurrences (at most Ddl::max_per_item, unless it is 0);
   /// empty for issues that occur only once per item or category.
   std::vector<Example> examples;
+  /// For MissingItem and MissingKey: the mandatory profiles that require it,
+  /// separated by commas.
+  std::string profiles;
 };
 
 /// Represents a CIF dictionary (DDL1 or DDL2 ontology) for validation.
@@ -95,10 +98,19 @@ struct GEMMI_DLL Ddl {
   /// one loop) are stored in DdlIssue::examples; 0 means all.
   int max_per_item = 10;
 
-  /// Use PDBx deposition-specific validation checks.
-  /// If true, uses _pdbx-prefixed dictionary items instead of standard ones
-  /// (_pdbx_item_type.code instead of _item_type.code, etc.).
-  /// This mode is typically used during structure deposition to PDB.
+  /// Names of the mandatory profiles checked when use_mandatory is set:
+  /// "archive" (_item.mandatory_code from the dictionary) and/or "deposition"
+  /// (_pdbx_item.mandatory_code where the dictionary has it, otherwise
+  /// _item.mandatory_code). An item is reported if any of these profiles
+  /// requires it. A category key is required unless the profile says no
+  /// for it.
+  std::vector<std::string> mandatory_profiles = {"archive"};
+
+  /// Check values against the PDBx alternates of three DDL2 attributes:
+  /// _pdbx_item_type.code, _pdbx_item_range and _pdbx_item_enumeration
+  /// replace _item_type.code, _item_range and _item_enumeration.
+  /// Each one is replaced only for items that have the _pdbx_ variant.
+  /// Mandatory items are chosen separately, with mandatory_profiles.
   bool use_deposition_checks = false;
 
   // Read-only fields set when reading a dictionary
@@ -159,7 +171,8 @@ struct GEMMI_DLL Ddl {
   ///
   /// A missing mandatory item or category key (with use_mandatory) counts
   /// as an error. Unknown tags, duplicated keys and missing parents are
-  /// reported, but do not change the result.
+  /// reported, but do not change the result. Throws std::runtime_error if
+  /// mandatory_profiles has an unknown name.
   ///
   /// In a loop, only the first invalid value of each item is reported.
   /// Duplicated keys and missing parents are logged as a count with the first
@@ -205,6 +218,8 @@ private:
   std::map<std::string, cif::Block*> name_index_;
   std::map<std::string, std::regex> regexes_;
   std::vector<ParentLink> parents_;
+  // DDL2 _pdbx_item.mandatory_code (first character) by lower-case item tag
+  std::map<std::string, char> deposition_codes_;
   // storage for DDL2 _item_linked.child_name -> _item_linked.parent_name
   std::map<std::string, std::string> item_parents_;
 
