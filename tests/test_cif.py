@@ -632,5 +632,109 @@ class TestDictionary(unittest.TestCase):
         self.assertEqual([(i.kind, i.tag, i.count) for i in issues],
                          [(cif.DdlIssue.Kind.DuplicatedKey, '_x.a', 2)])
 
+    # a minimal DDL2 dictionary with _item.mandatory_code and
+    # _pdbx_item.mandatory_code (also without _pdbx_item.name, as in v50)
+    PROFILE_TEST_DIC = """\
+data_test.dic
+_dictionary.title test.dic
+save_thing
+  _category.id thing
+  _category.mandatory_code no
+  _category_key.name '_thing.id'
+save_
+save__thing.id
+  _item.name '_thing.id'
+  _item.category_id thing
+  _item.mandatory_code yes
+save_
+save__thing.name
+  _item.name '_thing.name'
+  _item.category_id thing
+  _item.mandatory_code yes
+  _pdbx_item.name '_thing.name'
+  _pdbx_item.mandatory_code no
+save_
+save__thing.size
+  _item.name '_thing.size'
+  _item.category_id thing
+  _item.mandatory_code no
+  _pdbx_item.mandatory_code yes
+save_
+save__thing.Mixed_Case
+  _item.name '_thing.Mixed_Case'
+  _item.category_id thing
+  _item.mandatory_code no
+save_
+save_other
+  _category.id other
+  _category.mandatory_code no
+  _category_key.name '_other.id'
+save_
+save__other.id
+  _item.name '_other.id'
+  _item.category_id other
+  _item.mandatory_code yes
+  _pdbx_item.mandatory_code no
+save_
+save__other.note
+  _item.name '_other.note'
+  _item.category_id other
+  _item.mandatory_code no
+save_
+"""
+
+    def test_mandatory_profiles(self):
+        def messages(ddl, text):
+            msg_list = []
+            ddl.set_logger(lambda msg: msg_list.append(msg))
+            ok = ddl.validate_cif(cif.read_string(text))
+            return ok, msg_list
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read_string(self.PROFILE_TEST_DIC))
+        Kind = cif.DdlIssue.Kind
+
+        # archive (default): _item.mandatory_code
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.name']))
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.name ?'),
+                         (True, []))
+        # deposition: _pdbx_item.mandatory_code where given
+        ddl.mandatory_profiles = ['deposition']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.size'
+                                  ' (deposition)']))
+        # both; each item is reported once, with the profiles requiring it
+        ddl.mandatory_profiles = ['archive', 'deposition']
+        doc = cif.read_string('data_a _thing.name x')
+        ddl.set_logger((None, 0))
+        issues = ddl.find_issues(doc)
+        self.assertEqual([(i.kind, i.tag, i.profiles) for i in issues],
+                         [(Kind.MissingItem, '_thing.id', 'archive, deposition'),
+                          (Kind.MissingItem, '_thing.size', 'deposition'),
+                          (Kind.MissingKey, '_thing.id', 'archive, deposition')])
+        self.assertEqual(issues[0].message,
+                         'missing mandatory tag: _thing.id (archive, deposition)')
+        doc = cif.read_string('data_a _thing.id 1')
+        self.assertEqual([i.profiles for i in ddl.find_issues(doc)],
+                         ['archive', 'deposition'])
+        # a key that deposition says no for is required only by archive
+        doc = cif.read_string('data_a _other.note x')
+        self.assertEqual([(i.kind, i.tag, i.profiles) for i in ddl.find_issues(doc)],
+                         [(Kind.MissingItem, '_other.id', 'archive'),
+                          (Kind.MissingKey, '_other.id', 'archive')])
+        # a profile listed twice is checked once
+        ddl.mandatory_profiles = ['deposition', 'deposition']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.size'
+                                  ' (deposition)']))
+        ddl.mandatory_profiles = ['archive', 'archive']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.name']))
+
+        # an unknown profile is an error
+        ddl.mandatory_profiles = ['unknown']
+        with self.assertRaises(RuntimeError):
+            ddl.validate_cif(cif.read_string('data_a _thing.id 1'))
+
 if __name__ == '__main__':
     unittest.main()

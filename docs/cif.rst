@@ -1846,7 +1846,8 @@ These correspond to the optional checks listed in the documentation
 of the :ref:`gemmi validate <gemmi-validate>` subcommand.
 In C++, these are member variables that can be set directly.
 In Python, they are set through keyword arguments in the constructor
-(except for `use_deposition_checks`, which is set directly).
+(except for `use_deposition_checks` and `mandatory_profiles`,
+which are set directly).
 
 The minimal example above used a contrived dictionary. Normally, you will
 use a dictionary downloaded from the IUCr, wwPDB or another source --
@@ -1891,6 +1892,28 @@ respectively (an implementation detail that deviates from the CIF 1.1 spec).
 If an item is *mandatory*, it only means that if its category is present,
 the tag must also be present, but its value can be unknown or n/a.
 
+What is mandatory also depends on the purpose of the file: a released
+PDB entry and a file being deposited have different requirements.
+`Ddl` checks the mandatory items of one or more
+*mandatory profiles*, listed in its `mandatory_profiles` property:
+
+* `archive` (the default) -- `_item.mandatory_code` from the dictionary,
+* `deposition` -- `_pdbx_item.mandatory_code`, which the PDBx/mmCIF
+  dictionary gives for some items, and `_item.mandatory_code` otherwise.
+
+A category key is required unless the profile says `no` for it
+(as `deposition` does for a few keys).
+
+.. code-block:: python
+
+  validator.mandatory_profiles = ['archive', 'deposition']  # assign, don't append
+
+When more than one profile is checked, each message names the profiles
+that require the item. In `gemmi validate`, profiles are chosen with
+`--mandatory=deposition` (the option can be repeated).
+This is independent of `--deposition-values`, which uses the deposition
+types, ranges and enumerations.
+
 DDL2 is missing a comprehensive specification. What is not covered in
 International Tables for Crystallography, vol G (2006), has to be
 inferred from studying dictionaries and asking around.
@@ -1920,8 +1943,10 @@ Similarly, `_item_range` (permissible range) has its twin
 `_item_enumeration` has the alternate `_pdbx_item_enumeration`.
 While the purpose of this dualism is not documented, the alternates are
 interpreted as deposition constraints (typically, stricter checks).
-Gemmi provides the `use_deposition_checks` option (`--depo` in the command-line
-program) to apply the alternate criteria instead of the standard ones.
+Gemmi provides the `use_deposition_checks` option (`--deposition-values`
+in the command-line program; `--depo` is the old name) to apply the alternate
+criteria instead of the standard ones. Each attribute is replaced only for
+items that have the alternate; other items are checked as usual.
 
 If you run gemmi validation in verbose mode, you might see warnings about
 incorrect regular expressions in a dictionary. In general, regexes

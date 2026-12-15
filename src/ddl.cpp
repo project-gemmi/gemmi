@@ -554,8 +554,11 @@ struct Ddl::Sink {
   }
 
   void add(DdlIssue::Kind kind, bool is_error, const cif::Block& b,
-           const std::string& tag, int line, std::string msg, Log how) {
-    add(make(kind, is_error, b, tag, line, std::move(msg)), how);
+           const std::string& tag, int line, std::string msg, Log how,
+           const std::string& profiles={}) {
+    DdlIssue issue = make(kind, is_error, b, tag, line, std::move(msg));
+    issue.profiles = profiles;
+    add(std::move(issue), how);
   }
 
   // adds an example to a grouped issue (count is incremented by the caller)
@@ -565,7 +568,60 @@ struct Ddl::Sink {
   }
 };
 
+namespace {
+enum class ProfileBase { Archive, Deposition };
+}
+
 void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
+  // the profiles to check
+  struct Profile {
+    const std::string* name;
+    ProfileBase base;
+  };
+  static const std::string archive_name = "archive", deposition_name = "deposition";
+  std::vector<Profile> profiles;
+  for (const std::string& name : mandatory_profiles) {
+    // a profile listed twice is checked once
+    if (std::any_of(profiles.begin(), profiles.end(),
+                    [&](const Profile& p) { return *p.name == name; }))
+      continue;
+    if (name == archive_name)
+      profiles.push_back({&archive_name, ProfileBase::Archive});
+    else if (name == deposition_name)
+      profiles.push_back({&deposition_name, ProfileBase::Deposition});
+    else
+      fail("unknown mandatory profile: ", name);
+  }
+  if (profiles.empty())
+    return;
+
+  // is an item with lower-case tag and _item.mandatory_code mc0 required;
+  // sets *explicit_no if the profile itself says no for this item
+  auto required = [&](const Profile& p, const std::string& tag, char mc0,
+                      bool* explicit_no) {
+    *explicit_no = false;
+    if (p.base == ProfileBase::Deposition) {
+      auto it = deposition_codes_.find(tag);
+      if (it != deposition_codes_.end()) {
+        *explicit_no = (it->second == 'n');
+        return it->second == 'y';
+      }
+    }
+    return mc0 == 'y';
+  };
+  // suffix of messages: names of the profiles, omitted if only "archive"
+  // is checked (the messages are then the same as before profiles existed)
+  const bool only_archive = profiles.size() == 1 &&
+                            profiles[0].base == ProfileBase::Archive;
+  auto suffix = [&](const std::string& names) {
+    return only_archive ? std::string() : " (" + names + ")";
+  };
+  auto add_name = [](std::string& names, const std::string& name) {
+    if (!names.empty())
+      names += ", ";
+    names += name;
+  };
+
   // make a list of items in each category in the block
   std::map<std::string, std::vector<std::string>> categories;
   auto add_category = [&](const std::string& tag) {
@@ -584,9 +640,9 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
   }
 
   // go over categories and check if nothing is missing
-  for (const auto& cat : categories) {
-    size_t n = cat.first.size();
-    std::string cat_name = cat.first.substr(1, n-2);
+  for (const auto& cat_items : categories) {
+    size_t n = cat_items.first.size();
+    std::string cat_name = cat_items.first.substr(1, n-2);
     cif::Block* cat_block = find_rules(cat_name);
     if (!cat_block) { // should not happen
       warn(b, "category not in the dictionary: ", cat_name);
@@ -598,30 +654,51 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
         logger.mesg(br(b), "category indicated as ", *ct, ": ", cat_name);
     std::vector<std::string> implicit_items;
     // check mandatory items
-    for (auto i = name_index_.lower_bound(cat.first);
-         i != name_index_.end() && gemmi::starts_with(i->first, cat.first);
+    for (auto i = name_index_.lower_bound(cat_items.first);
+         i != name_index_.end() && gemmi::starts_with(i->first, cat_items.first);
          ++i) {
       for (auto row : i->second->find("_item.", {"name", "mandatory_code"})) {
         // mandatory_code can be one of: yes, not, implicit, implicit-ordinal
         char mc0 = row.str(1)[0];
-        if (mc0 == 'y' && iequal(row.str(0), i->first) &&
-            !gemmi::in_vector(i->first.substr(n), cat.second))
-          sink.add(DdlIssue::Kind::MissingItem, true, b, i->first, -1,
-                   "missing mandatory tag: " + i->first, Log::Plain);
-        else if (mc0 == 'i')
+        if (mc0 == 'i')
           implicit_items.push_back(gemmi::to_lower(row.str(0)));
+        if (!iequal(row.str(0), i->first))
+          continue;
+        const std::string& tag = i->first;
+        bool present = gemmi::in_vector(tag.substr(n), cat_items.second);
+        std::string need_item;
+        for (const Profile& p : profiles) {
+          bool explicit_no;
+          if (required(p, tag, mc0, &explicit_no))
+            add_name(need_item, *p.name);
+        }
+        if (!present && !need_item.empty())
+          sink.add(DdlIssue::Kind::MissingItem, true, b, tag, -1,
+                   cat("missing mandatory tag: ", tag, suffix(need_item)),
+                   Log::Plain, need_item);
       }
     }
     // check key items
     for (const std::string& v : cat_block->find_values("_category_key.name")) {
       std::string key = gemmi::to_lower(cif::as_string(v));
-      if (!gemmi::starts_with(key, cat.first))
+      if (!gemmi::starts_with(key, cat_items.first))
         logger.level<3>("inconsistent dictionary: wrong _category_key for ", cat_name);
-      if (!gemmi::in_vector(key.substr(n), cat.second) &&
+      if (gemmi::in_vector(key.substr(n), cat_items.second) ||
           // check if the key item is implicit (a feature is used in mmcif_ddl.dic)
-          !in_vector(key, implicit_items))
+          in_vector(key, implicit_items))
+        continue;
+      // a key is required unless the profile says no for it
+      std::string need_key;
+      for (const Profile& p : profiles) {
+        bool explicit_no;
+        required(p, key, 'y', &explicit_no);
+        if (!explicit_no)
+          add_name(need_key, *p.name);
+      }
+      if (!need_key.empty())
         sink.add(DdlIssue::Kind::MissingKey, true, b, key, -1,
-                 "missing category key: " + key, Log::Plain);
+                 cat("missing category key: ", key, suffix(need_key)),
+                 Log::Plain, need_key);
     }
   }
 }
@@ -1022,6 +1099,18 @@ void Ddl::read_ddl2_block(cif::Block& block) {
             name_index_.emplace(to_lower(cif::as_string(name)), &item.frame);
           break;
         }
+      }
+      // _pdbx_item.mandatory_code; without _pdbx_item.name, it is for
+      // the item defined in this frame (the first _item.name)
+      cif::Block& frame = item.frame;
+      if (cif::Column codes = frame.find_values("_pdbx_item.mandatory_code")) {
+        cif::Column names = frame.find_values("_pdbx_item.name");
+        if (!names)
+          names = frame.find_values("_item.name");
+        for (int i = 0; i < (int) codes.length(); ++i)
+          if (names && i < names.length() && !cif::is_null(codes[i]))
+            deposition_codes_.emplace(to_lower(cif::as_string(names[i])),
+                                      to_lower(cif::as_string(codes[i]))[0]);
       }
     } else if (item.type == cif::ItemType::Pair) {
       if (item.pair[0] == "_dictionary.title")

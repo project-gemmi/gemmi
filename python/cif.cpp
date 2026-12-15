@@ -483,6 +483,7 @@ void add_cif(nb::module_& cif) {
     .def_ro("message", &DdlIssue::message)
     .def_ro("count", &DdlIssue::count)
     .def_ro("examples", &DdlIssue::examples)
+    .def_ro("profiles", &DdlIssue::profiles)
     .def("__repr__", [](const DdlIssue& self) {
         return gemmi::cat("<gemmi.cif.DdlIssue [", self.block, "] ", self.message, '>');
     })
@@ -507,6 +508,8 @@ void add_cif(nb::module_& cif) {
        nb::arg("use_mandatory")=true, nb::arg("use_unique_keys")=true)
     .def_rw("use_deposition_checks", &Ddl::use_deposition_checks)
     .def_rw("max_per_item", &Ddl::max_per_item)
+    // returns a copy: assign a new list, appending to it has no effect
+    .def_rw("mandatory_profiles", &Ddl::mandatory_profiles)
     .def("set_logger", [](Ddl& self, gemmi::Logger&& logger) { self.logger = std::move(logger); })
     .def("read_ddl", [](Ddl& self, Document& doc) {
         self.read_ddl(std::move(doc));
