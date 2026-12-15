@@ -116,6 +116,10 @@ struct GEMMI_DLL Ddl {
   /// - Parent-child relationships (if use_parents=true)
   /// - Unknown tags (if print_unknown_tags=true)
   ///
+  /// A missing mandatory item or category key (with use_mandatory) counts
+  /// as an error. Unknown tags, duplicated keys and missing parents are
+  /// reported, but do not change the result.
+  ///
   /// @param b      The CIF block to validate
   /// @param source Source identifier for error messages (e.g., block name or filename)
   /// @return true if validation passes, false if errors are found
@@ -160,7 +164,7 @@ private:
     auto iter = name_index_.find(to_lower(name));
     return iter != name_index_.end() ? iter->second : nullptr;
   }
-  void check_mandatory_items(const cif::Block& b) const;
+  bool check_mandatory_items(const cif::Block& b) const;
   void check_unique_keys_in_loop(const cif::Loop& loop, const cif::Block& block) const;
   void check_parents(const cif::Block& b) const;
   void check_parent_link(const ParentLink& link, const cif::Block& b) const;
