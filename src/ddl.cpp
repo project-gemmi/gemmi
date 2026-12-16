@@ -605,6 +605,187 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
   }
 }
 
+namespace {
+
+// Preserve row_as_string()'s distinction between null and empty text.
+const char* row_key_part(const std::string& v, size_t* len) {
+  static const char nul = '\0';
+  if (cif::is_null(v)) {
+    *len = 1;
+    return &nul;
+  }
+  return value_bytes(v, len);
+}
+
+// Hash of a row; false if a value has '\v', the separator in row_as_string(),
+// or cannot be decoded by row_key_part().
+bool row_key_hash(const cif::Table::Row& row, size_t* h) {
+  *h = 2166136261U;  // FNV-1a, with a separator that is not '\v'
+  for (size_t k = 0; k != row.size(); ++k) {
+    size_t len;
+    const char* p = row_key_part(row[k], &len);
+    if (p == nullptr)
+      return false;
+    for (size_t i = 0; i != len; ++i) {
+      if (p[i] == '\v')
+        return false;
+      *h = (*h ^ (unsigned char) p[i]) * 16777619U;
+    }
+    *h = (*h ^ 0x100) * 16777619U;
+  }
+  *h ^= *h >> 15;  // FNV-1a mixes only upwards, the low bits are used here
+  return true;
+}
+
+// Equal row_as_string() if no value has '\v' (rows checked by row_key_hash()).
+bool same_row_key(const cif::Table::Row& a, const cif::Table::Row& b) {
+  for (size_t k = 0; k != a.size(); ++k) {
+    size_t len, len2;
+    const char* p = row_key_part(a[k], &len);
+    const char* p2 = row_key_part(b[k], &len2);
+    if (!same_bytes(p, len, p2, len2))
+      return false;
+  }
+  return true;
+}
+
+bool same_raw_values(const cif::Table::Row& a, const cif::Table::Row& b) {
+  for (size_t k = 0; k != a.size(); ++k)
+    if (!same_raw(a[k], b[k]))
+      return false;
+  return true;
+}
+
+constexpr size_t no_row = size_t(-1);
+
+struct RowSlot {
+  size_t hash;
+  size_t row;
+};
+
+RowSlot& find_row_slot(std::vector<RowSlot>& slots, cif::Table& indexed,
+                       const cif::Table::Row& row, size_t hash) {
+  size_t mask = slots.size() - 1;
+  for (size_t i = hash & mask; ; i = (i + 1) & mask) {
+    RowSlot& slot = slots[i];
+    if (slot.row == no_row ||
+        (slot.hash == hash && same_row_key(row, indexed[slot.row])))
+      return slot;
+  }
+}
+
+bool grow_row_slots(std::vector<RowSlot>& slots) {
+  if (slots.size() > slots.max_size() / 2)
+    return false;
+  std::vector<RowSlot> old(2 * slots.size(), RowSlot{0, no_row});
+  old.swap(slots);
+  size_t mask = slots.size() - 1;
+  for (const RowSlot& slot : old)
+    if (slot.row != no_row) {
+      size_t i = slot.hash & mask;
+      while (slots[i].row != no_row)
+        i = (i + 1) & mask;
+      slots[i] = slot;
+    }
+  return true;
+}
+
+// Index parent rows when they are the smaller or equal side.
+bool count_missing_rows_forward(cif::Table& child_tab, cif::Table& parent_tab,
+                                int& miss_counter, std::string& first_miss) {
+  std::vector<RowSlot> slots(16, RowSlot{0, no_row});
+  size_t distinct_count = 0;
+  for (size_t i = 0; i != parent_tab.length(); ++i) {
+    cif::Table::Row row = parent_tab[i];
+    if (i != 0 && same_raw_values(row, parent_tab[i-1]))
+      continue;
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    RowSlot& slot = find_row_slot(slots, parent_tab, row, h);
+    if (slot.row != no_row)
+      continue;
+    slot = RowSlot{h, i};
+    if (++distinct_count > slots.size() / 2 && !grow_row_slots(slots))
+      return false;
+  }
+  int counter = 0;
+  size_t first = no_row;
+  bool missing = false;
+  for (size_t i = 0; i != child_tab.length(); ++i) {
+    cif::Table::Row row = child_tab[i];
+    if (i == 0 || !same_raw_values(row, child_tab[i-1])) {
+      missing = false;
+      if (!std::all_of(row.begin(), row.end(), cif::is_null)) {
+        size_t h;
+        if (!row_key_hash(row, &h))
+          return false;
+        missing = find_row_slot(slots, parent_tab, row, h).row == no_row;
+      }
+    }
+    if (missing && counter++ == 0)
+      first = i;
+  }
+  miss_counter = counter;
+  if (first != no_row)
+    first_miss = gemmi::join_str(child_tab[first], '+');
+  return true;
+}
+
+// Index the smaller side. A false result leaves the outputs untouched
+// so the caller can retry with joined keys.
+bool count_missing_rows(cif::Table& child_tab, cif::Table& parent_tab,
+                        int& miss_counter, std::string& first_miss) {
+  const size_t nrows = child_tab.length();
+  if (nrows >= parent_tab.length())
+    return count_missing_rows_forward(child_tab, parent_tab, miss_counter, first_miss);
+  std::vector<RowSlot> slots(16, RowSlot{0, no_row});
+  // Each child points to the first row with the same key. All-null rows
+  // have no representative. Parent matches clear the representative's entry.
+  std::vector<size_t> representative(nrows, no_row);
+  size_t distinct_count = 0;
+  for (size_t i = 0; i != nrows; ++i) {
+    cif::Table::Row row = child_tab[i];
+    if (std::all_of(row.begin(), row.end(), cif::is_null))
+      continue;
+    if (i != 0 && representative[i-1] != no_row && same_raw_values(row, child_tab[i-1])) {
+      representative[i] = representative[i-1];
+      continue;
+    }
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    RowSlot& slot = find_row_slot(slots, child_tab, row, h);
+    if (slot.row == no_row) {
+      slot = RowSlot{h, i};
+      representative[i] = i;
+      if (++distinct_count > slots.size() / 2 && !grow_row_slots(slots))
+        return false;
+    } else {
+      representative[i] = slot.row;
+    }
+  }
+  for (size_t i = 0; i != parent_tab.length(); ++i) {
+    cif::Table::Row row = parent_tab[i];
+    if (i != 0 && same_raw_values(row, parent_tab[i-1]))
+      continue;
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    const RowSlot& slot = find_row_slot(slots, child_tab, row, h);
+    if (slot.row != no_row)
+      representative[slot.row] = no_row;
+  }
+  for (size_t i = 0; i != nrows; ++i) {
+    size_t first = representative[i];
+    if (first != no_row && representative[first] != no_row && miss_counter++ == 0)
+      first_miss = gemmi::join_str(child_tab[i], '+');
+  }
+  return true;
+}
+
+} // anonymous namespace
+
 void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
   cif::Table child_tab = const_cast<cif::Block&>(b).find(link.child_tags);
   if (!child_tab.ok())
@@ -615,29 +796,20 @@ void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
          "\n  parent of ", tags_as_str(link.child_tags));
     return;
   }
-  std::unordered_set<std::string> parent_hashes;
-  //int dup_counter = 0;
-  for (const cif::Table::Row row : parent_tab) {
-    parent_hashes.insert(row_as_string(row));
-    /* apparently parent group doesn't need to be unique
-    auto ret = parent_hashes.insert(row_as_string(row));
-    if (!ret.second) {
-      ++dup_counter;
-      if (dup_counter < 2)
-        warn(b, "duplicated parent group ", tags_as_str(link.parent_tags), ":\n  ",
-             gemmi::join_str(row, '+'));
-    }
-    */
-  }
   int miss_counter = 0;
   std::string first_miss;
-  for (const cif::Table::Row row : child_tab) {
-    if (std::all_of(row.begin(), row.end(), cif::is_null))
-      continue;
-    if (parent_hashes.count(row_as_string(row)) == 0) {
-      if (miss_counter == 0)
-        first_miss = gemmi::join_str(row, '+');
-      ++miss_counter;
+  if (!count_missing_rows(child_tab, parent_tab, miss_counter, first_miss)) {
+    std::unordered_set<std::string> parent_hashes;
+    for (const cif::Table::Row row : parent_tab)
+      parent_hashes.insert(row_as_string(row));
+    for (const cif::Table::Row row : child_tab) {
+      if (std::all_of(row.begin(), row.end(), cif::is_null))
+        continue;
+      if (parent_hashes.count(row_as_string(row)) == 0) {
+        if (miss_counter == 0)
+          first_miss = gemmi::join_str(row, '+');
+        ++miss_counter;
+      }
     }
   }
   if (miss_counter != 0)
