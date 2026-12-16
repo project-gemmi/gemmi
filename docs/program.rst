@@ -42,6 +42,10 @@ Before validating mmCIF-like files, see :ref:`the notes on DDL2 <ddl2>`.
 The dictionary used for mmCIF files is the first one
 `from here <https://mmcif.wwpdb.org/dictionaries/downloads.html>`_.
 
+Invalid values, missing mandatory items and missing category keys
+make the validation fail (exit status 1). Unknown tags, duplicated keys
+and missing parents are reported, but do not change the exit status.
+
 .. literalinclude:: validate-help.txt
    :language: console
 
