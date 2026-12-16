@@ -140,6 +140,141 @@ bool check_integer_tuple_keys(const cif::Loop& loop, const std::vector<int>& col
   return true;
 }
 
+// values are short, a loop is faster than a call to memcmp
+bool same_bytes(const char* a, size_t len, const char* b, size_t len2) {
+  if (len != len2)
+    return false;
+  for (size_t i = 0; i != len; ++i)
+    if (a[i] != b[i])
+      return false;
+  return true;
+}
+
+bool same_raw(const std::string& a, const std::string& b) {
+  return same_bytes(a.data(), a.size(), b.data(), b.size());
+}
+
+// Borrow the bytes of as_string(v), or return nullptr for a lone quote.
+const char* value_bytes(const std::string& v, size_t* len) {
+  *len = 0;
+  if (v.empty() || cif::is_null(v))
+    return v.data();
+  size_t trim = 0;
+  if (v[0] == '"' || v[0] == '\'')
+    trim = 2;
+  else if (v[0] == ';' && v.size() > 2 && v[v.size() - 2] == '\n')
+    trim = v[v.size() - 3] == '\r' ? 4 : 3;
+  if (trim > v.size())
+    return nullptr;
+  *len = v.size() - trim;
+  return v.data() + (trim != 0 ? 1 : 0);
+}
+
+// The set borrows column strings, which must remain unchanged while in use.
+class BorrowedValueSet {
+public:
+  bool insert(const std::string& v, const char* p, size_t len) {
+    if (slots_.empty())
+      slots_.resize(16, Slot{nullptr, 0});
+    size_t h = hash(p, len);
+    Slot& slot = find_slot(p, len, h);
+    if (slot.value != nullptr)
+      return true;
+    if (size_ == slots_.size() / 2 && slots_.size() > slots_.max_size() / 2)
+      return false;
+    slot = Slot{&v, h};
+    if (++size_ > slots_.size() / 2)
+      grow();
+    return true;
+  }
+  bool contains(const char* p, size_t len) {
+    return !slots_.empty() && find_slot(p, len, hash(p, len)).value != nullptr;
+  }
+  size_t slot_bytes() const { return slots_.capacity() * sizeof(Slot); }
+private:
+  struct Slot {
+    const std::string* value;
+    size_t hash;
+  };
+  std::vector<Slot> slots_;
+  size_t size_ = 0;
+
+  static size_t hash(const char* p, size_t len) {
+    size_t h = 2166136261U;  // FNV-1a
+    for (size_t i = 0; i != len; ++i)
+      h = (h ^ (unsigned char) p[i]) * 16777619U;
+    return h ^ (h >> 15);  // FNV-1a mixes only upwards, the low bits are used here
+  }
+  Slot& find_slot(const char* p, size_t len, size_t h) {
+    size_t mask = slots_.size() - 1;
+    for (size_t i = h & mask; ; i = (i + 1) & mask) {
+      Slot& slot = slots_[i];
+      if (slot.value == nullptr)
+        return slot;
+      if (slot.hash == h) {
+        size_t len2;
+        const char* candidate = value_bytes(*slot.value, &len2);
+        if (same_bytes(p, len, candidate, len2))
+          return slot;
+      }
+    }
+  }
+  void grow() {
+    std::vector<Slot> old(2 * slots_.size(), Slot{nullptr, 0});
+    old.swap(slots_);
+    size_t mask = slots_.size() - 1;
+    for (const Slot& slot : old)
+      if (slot.value != nullptr) {
+        size_t i = slot.hash & mask;
+        while (slots_[i].value != nullptr)
+          i = (i + 1) & mask;
+        slots_[i] = slot;
+      }
+  }
+};
+
+bool add_parent_values(cif::Column parents, BorrowedValueSet& parent_set) {
+  const std::string* prev = nullptr;
+  size_t len;
+  for (const std::string& parent : parents) {
+    if (!cif::is_null(parent) && !(prev && same_raw(*prev, parent))) {
+      const char* p = value_bytes(parent, &len);
+      if (p == nullptr || !parent_set.insert(parent, p, len))
+        return false;
+    }
+    prev = &parent;
+  }
+  return true;
+}
+
+// Leave the outputs untouched if the caller needs to use the original path.
+bool count_missing_values(BorrowedValueSet& parent_set, cif::Column children,
+                          int& missing_counter, std::string& first_missing) {
+  const std::string* prev = nullptr;
+  size_t len;
+  int counter = 0;
+  const std::string* first = nullptr;
+  bool missing = false;
+  for (const std::string& child : children) {
+    if (!(prev && same_raw(*prev, child))) {
+      missing = false;
+      if (!cif::is_null(child)) {
+        const char* p = value_bytes(child, &len);
+        if (p == nullptr)
+          return false;
+        missing = !parent_set.contains(p, len);
+      }
+    }
+    prev = &child;
+    if (missing && counter++ == 0)
+      first = &child;
+  }
+  missing_counter = counter;
+  if (first)
+    first_missing = cif::as_string(*first);
+  return true;
+}
+
 class Ddl1Rules {
 public:
   Ddl1Rules(cif::Block& b) {
@@ -513,6 +648,13 @@ void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
 }
 
 void Ddl::check_parents(const cif::Block& b) const {
+  // Drop borrowed indexes before warnings: the logger may mutate the block.
+  std::vector<std::pair<const std::string*, BorrowedValueSet>> parent_sets;
+  size_t parent_sets_bytes = 0;
+  auto drop_parent_sets = [&] {
+    parent_sets.clear();
+    parent_sets_bytes = 0;
+  };
   std::unordered_set<std::string> present;
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {
@@ -529,23 +671,53 @@ void Ddl::check_parents(const cif::Block& b) const {
     if (it != item_parents_.end()) {
       const std::string& parent_tag = it->second;
       if (present.count(parent_tag) == 0) {
+        drop_parent_sets();
         warn(b, "parent tag of ", child_tag, " is absent: ", parent_tag);
       } else {
-        std::unordered_set<std::string> parent_hashes;
-        for (const std::string& parent : const_cast<cif::Block&>(b).find_values(parent_tag))
-          if (!cif::is_null(parent))
-            parent_hashes.insert(cif::as_string(parent));
         int missing_counter = 0;
-        for (const std::string& child : const_cast<cif::Block&>(b).find_values(child_tag))
-          if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0)
-            if (missing_counter++ == 0)
-              first_missing = cif::as_string(child);
-        if (missing_counter != 0)
+        bool ok = true;
+        {
+          BorrowedValueSet new_set;
+          BorrowedValueSet* parent_set = nullptr;
+          for (auto& cached : parent_sets)
+            if (*cached.first == parent_tag) {
+              parent_set = &cached.second;
+              break;
+            }
+          if (!parent_set) {
+            parent_set = &new_set;
+            ok = add_parent_values(const_cast<cif::Block&>(b).find_values(parent_tag), new_set);
+          }
+          ok = ok && count_missing_values(*parent_set,
+                                          const_cast<cif::Block&>(b).find_values(child_tag),
+                                          missing_counter, first_missing);
+          const size_t max_cached_slot_bytes = size_t(1) << 20;
+          if (ok && missing_counter == 0 && parent_set == &new_set && parent_sets.size() < 32 &&
+              new_set.slot_bytes() <= max_cached_slot_bytes - parent_sets_bytes) {
+            parent_sets_bytes += new_set.slot_bytes();
+            parent_sets.emplace_back(&parent_tag, std::move(new_set));
+          }
+        }
+        if (!ok) {
+          drop_parent_sets();
+          std::unordered_set<std::string> parent_hashes;
+          for (const std::string& parent : const_cast<cif::Block&>(b).find_values(parent_tag))
+            if (!cif::is_null(parent))
+              parent_hashes.insert(cif::as_string(parent));
+          for (const std::string& child : const_cast<cif::Block&>(b).find_values(child_tag))
+            if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0)
+              if (missing_counter++ == 0)
+                first_missing = cif::as_string(child);
+        }
+        if (missing_counter != 0) {
+          drop_parent_sets();
           warn(b, missing_counter, " missing parent(s) of ", child_tag,
                " in ", parent_tag, ", first one: ", first_missing);
+        }
       }
     }
   }
+  drop_parent_sets();
   for (const ParentLink& link : parents_)
     if (present.find(link.child_tags[0]) != present.end())
       check_parent_link(link, b);
@@ -646,7 +818,8 @@ void Ddl::read_ddl2_block(cif::Block& block) {
   if (use_parents)
     // check child-parent relations from _item_linked
     for (cif::Item& item : block.items) {
-      if (item.type == cif::ItemType::Frame)
+      if (item.type == cif::ItemType::Frame &&
+          item.frame.has_tag("_item_linked.child_name"))
         for (auto row : item.frame.find("_item_linked.", {"child_name", "parent_name"})) {
           std::string child_name = row.str(0);
           std::string parent_name = row.str(1);
