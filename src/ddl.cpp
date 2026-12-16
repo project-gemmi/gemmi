@@ -1,9 +1,10 @@
 // Copyright Global Phasing Ltd.
 
 #include "gemmi/ddl.hpp"
-#include "gemmi/numb.hpp"  // for is_numb
+#include "gemmi/numb.hpp"  // for as_number
 #include <cmath>      // for INFINITY
 #include <algorithm>  // for find
+#include <functional> // for hash
 #include <utility>    // for pair
 
 namespace gemmi { namespace cif {
@@ -15,11 +16,6 @@ std::string br(const cif::Block& block) {
 }
 
 enum class Trinary : char { Unset, Yes, No };
-
-bool is_integer(const std::string& s) {
-  auto b = s.begin() + (s[0] == '+' || s[0] == '-' ? 1 : 0);
-  return b != s.end() && std::all_of(b, s.end(), gemmi::is_digit);
-}
 
 // Returns after-dot position if all tags have the same category, otherwise 0.
 size_t common_category(const std::vector<std::string>& v) {
@@ -50,6 +46,20 @@ std::string row_as_string(cif::Table::Row row) {
   return gemmi::join_str(row, '\v', [](const std::string& v) {
       return cif::is_null(v) ? std::string(1, '\0') : cif::as_string(v);
   });
+}
+
+bool value_in_enumeration(const std::string& raw,
+                          const std::vector<std::string>& allowed, bool ignore_case = false) {
+  auto contains = [&](const std::string& value) {
+    return gemmi::in_vector(value, allowed) ||
+           (ignore_case && gemmi::in_vector_f([&](const std::string& item) {
+              return item.size() == value.size() &&
+                     std::equal(item.begin(), item.end(), value.begin(), gemmi::isame);
+            }, allowed));
+  };
+  if (!raw.empty() && (raw[0] == '"' || raw[0] == '\'' || raw[0] == ';'))
+    return contains(cif::as_string(raw));
+  return contains(raw);  // the caller already skipped bare nulls
 }
 
 class Ddl1Rules {
@@ -91,24 +101,24 @@ public:
     if (cif::is_null(value))
       return true;
 
-    if (numb_only_ && !cif::is_numb(value)) {
+    double x = 0;
+    if (numb_only_ || has_range_)
+      x = cif::as_number(value);
+
+    if (numb_only_ && std::isnan(x)) {
       if (msg)
         *msg = "expected number, got: " + value;
       return false;
     }
 
-    if (has_range_) {
-      const double x = cif::as_number(value);
-      if (x < range_low_ || x > range_high_) {
-        if (msg)
-          *msg = "value out of expected range: " + value;
-        return false;
-      }
+    if (has_range_ && (x < range_low_ || x > range_high_)) {
+      if (msg)
+        *msg = "value out of expected range: " + value;
+      return false;
     }
 
     if (!enumeration_.empty()) {
-      std::string v = cif::as_string(value);
-      if (!gemmi::in_vector(v, enumeration_)) {
+      if (!value_in_enumeration(value, enumeration_)) {
         if (msg) {
           *msg = value + " is not one of the allowed values:";
           for (const std::string& e : enumeration_)
@@ -136,10 +146,26 @@ private:
 };
 
 
+// Short plain decimals are always representable in the range of double.
+// Leave exponents, standard uncertainties and unusual forms to as_number().
+bool simple_decimal(const std::string& s) {
+  if (s.empty() || s.size() > 300)
+    return false;
+  size_t i = (s[0] == '+' || s[0] == '-');
+  size_t start = i;
+  while (i < s.size() && gemmi::is_digit(s[i]))
+    ++i;
+  if (i < s.size() && s[i] == '.') {
+    ++i;
+    ++start;
+    while (i < s.size() && gemmi::is_digit(s[i]))
+      ++i;
+  }
+  return i == s.size() && i > start;
+}
+
 class Ddl2Rules {
 public:
-  enum class Type : char { Unset, Int, Float };
-
   Ddl2Rules(cif::Block& b, const Ddl* ddl, const std::string& tag) {
     std::string item_type_code = "_item_type.code";
     std::string item_range = "_item_range.";
@@ -154,11 +180,9 @@ public:
     }
     if (const std::string* code = b.find_value(item_type_code)) {
       type_code_ = cif::as_string(*code);
-      if (type_code_ == "float") {
-        type_ = Type::Float;
-      } else if (type_code_ == "int") {
-        type_ = Type::Int;
-      } else {  // to make it faster, we don't use regex for int and float
+      is_float_ = (type_code_ == "float");
+      // Preserve the legacy rule: the integer type alone never rejects a value.
+      if (!is_float_ && type_code_ != "int") {
         auto it = ddl->regexes().find(type_code_);
         if (it != ddl->regexes().end())
           re_ = &it->second;
@@ -180,22 +204,24 @@ public:
     */
   }
 
+  bool has_checks() const {
+    return is_float_ || re_ || !range_.empty() || !enumeration_.empty();
+  }
+
+  bool has_regex() const { return re_ != nullptr; }
+
   // takes raw value
-  bool validate_value(const std::string& value, std::string* msg) const {
+  bool validate_value(const std::string& value, std::string& msg) const {
     if (cif::is_null(value))
       return true;
-    // int and float have hard-coded checks to avoid more expensive regex checks
-    if (type_ == Type::Float && !cif::is_numb(value)) {
-      if (msg)
-        *msg = "expected number, got: " + value;
+    double x = 0;
+    if (!range_.empty() || (is_float_ && !simple_decimal(value)))
+      x = cif::as_number(value);
+    if (is_float_ && std::isnan(x)) {
+      msg = "expected number, got: " + value;
       return false;
     }
-    if (type_ == Type::Int && !is_integer(value)) {
-      if (msg)
-        *msg = "expected integer, got: " + value;
-    }
     if (!range_.empty()) {
-      const double x = cif::as_number(value);
       bool matches = false;
       for (const auto& r : range_)
         if (r.first == r.second ? x == r.first
@@ -204,39 +230,30 @@ public:
           break;
         }
       if (!matches) {
-        *msg = "value out of expected range: " + value;
+        msg = "value out of expected range: " + value;
         return false;
       }
     }
     if (!enumeration_.empty() && !validate_enumeration(value, msg))
       return false;
     if (re_ && !std::regex_match(cif::as_string(value), *re_)) {
-      *msg = value + " does not match the " + type_code_ + " regex";
+      msg = value + " does not match the " + type_code_ + " regex";
       return false;
     }
     return true;
   }
 
-  bool validate_enumeration(const std::string& val, std::string *msg) const {
-    std::string v = cif::as_string(val);
-    if (gemmi::in_vector(v, enumeration_))
+  bool validate_enumeration(const std::string& val, std::string& msg) const {
+    if (value_in_enumeration(val, enumeration_, icase_))
       return true;
-    if (icase_) {
-      v = gemmi::to_lower(v);
-      if (gemmi::in_vector_f([&v](const std::string& x) { return gemmi::iequal(x, v); },
-                             enumeration_))
-      return true;
-    }
-    if (msg) {
-      *msg = val + " is not one of the allowed values:";
-      for (const std::string& e : enumeration_)
-        *msg += "\n\t" + e;
-    }
+    msg = val + " is not one of the allowed values:";
+    for (const std::string& e : enumeration_)
+      msg += "\n\t" + e;
     return false;
   }
 
 private:
-  Type type_ = Type::Unset;
+  bool is_float_ = false;
   bool icase_ = false;
   std::vector<std::string> enumeration_;
   std::string type_code_;
@@ -605,7 +622,7 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
           if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
             err(item, tag + bad_ctx);
         Ddl2Rules rules(*dict_block, this, tag);
-        if (!rules.validate_value(item.pair[1], &msg))
+        if (!rules.validate_value(item.pair[1], msg))
           err(item, msg);
       }
     } else if (item.type == cif::ItemType::Loop) {
@@ -633,11 +650,22 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
             if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
               err(item, tag + bad_ctx);
           Ddl2Rules rules(*dict_block, this, tag);
-          for (size_t j = i; j < item.loop.values.size(); j += ncol)
-            if (!rules.validate_value(item.loop.values[j], &msg)) {
+          if (!rules.has_checks())
+            continue;
+          // Repeated codes need not be adjacent. Borrow values only until
+          // the first error, when the logger may change the loop.
+          const std::string* valid[256] = {};
+          for (size_t j = i; j < item.loop.values.size(); j += ncol) {
+            const std::string& value = item.loop.values[j];
+            size_t slot = rules.has_regex() ? std::hash<std::string>{}(value) % 256 : 0;
+            if (valid[slot] && *valid[slot] == value)
+              continue;
+            if (!rules.validate_value(value, msg)) {
               err(item, cat(tag, ": ", msg));
               break; // stop after first error to avoid clutter
             }
+            valid[slot] = &value;
+          }
         }
       }
     } else if (item.type == cif::ItemType::Frame) {

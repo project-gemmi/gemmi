@@ -5,6 +5,7 @@
 #include <gemmi/read_cif.hpp>
 #include <gemmi/refln.hpp>     // for ReflnBlock
 #include <gemmi/intensit.hpp>  // for Intensities
+#include <gemmi/ddl.hpp>
 
 namespace cif = gemmi::cif;
 
@@ -88,6 +89,77 @@ TEST_CASE("cif::Block::init_loop") {
   block.set_pair("_p.v", "30");
   CHECK_EQ(block.find_values("_p.u").item(), nullptr);
   CHECK_EQ(block.find_values("_p.v").at(0), "30");
+}
+
+TEST_CASE("DDL2 repeated values preserve the first validation error") {
+  cif::Ddl ddl;
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
+  ddl.logger.threshold = 5;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_a\n_item.name '_a.v'\n"
+      "loop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  CHECK(ddl.validate_cif(cif::read_string("data_x\nloop_\n_a.v\nA A B B")));
+  CHECK(messages.empty());
+  // the repeated invalid value is reported once; a value that only has the
+  // size of the previous valid one is checked
+  struct Case { const char* values; const char* first_bad; };
+  for (Case c : {Case{"A A BAD BAD WORSE", "BAD"}, Case{"BAD BAD A", "BAD"}, Case{"A C C", "C"}}) {
+    messages.clear();
+    CHECK_FALSE(ddl.validate_cif(cif::read_string(
+        std::string("data_x\nloop_\n_a.v\n") + c.values)));
+    REQUIRE(messages.size() == 1);
+    CHECK(messages[0].find(std::string(c.first_bad) + " is not one of the allowed values:") !=
+          std::string::npos);
+  }
+}
+
+TEST_CASE("DDL2 repeated codes and plain decimals still report invalid values") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "loop_\n_item_type_list.code\n_item_type_list.construct\ncode '[A-Z]+'\n"
+      "save_a\n_item.name '_a.c'\n_item_type.code code\nsave_\n"
+      "save_b\n_item.name '_a.v'\n_item_type.code float\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
+  CHECK_FALSE(ddl.validate_cif(cif::read_string(
+      "data_x\nloop_\n_a.c _a.v\nA +.5 B -2. A 1.2(3) C 4e2 bad -.\n")));
+  REQUIRE(messages.size() == 2);
+  CHECK(messages[0].find("bad does not match") != std::string::npos);
+  CHECK(messages[1].find("expected number, got: -.") != std::string::npos);
+}
+
+TEST_CASE("DDL2 repeated values see changes made by a logger callback") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_a\n_item.name '_a.v'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"
+      "save_b\n_item.name '_a.w'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  auto doc = cif::read_string("data_x\nloop_\n_a.v _a.w\nA A\nA A\nBAD BAD\n");
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    // the next column has not been checked yet; make its last value valid
+    doc.blocks[0].find_values("_a.w")[2] = "B";
+  };
+  CHECK_FALSE(ddl.validate_cif(doc));
+  REQUIRE(messages.size() == 1);
+  CHECK(messages[0].find("_a.v: BAD is not one") != std::string::npos);
+  messages.clear();
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    throw std::runtime_error(msg);
+  };
+  doc.blocks[0].find_values("_a.w")[2] = "BAD";
+  CHECK_THROWS_AS(ddl.validate_cif(doc), std::runtime_error);
+  CHECK(messages.size() == 1);
 }
 
 TEST_CASE("Intensities::import_f_squared_from_mmcif") {
