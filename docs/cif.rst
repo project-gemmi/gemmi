@@ -1810,6 +1810,31 @@ The logger is set in the constructor and can be changed at any point:
   >>> validator.validate_cif(cif.read_string(pet_example))
   False
 
+All values are checked. If one item has many invalid values,
+only the first 10 are logged, followed by the count of the rest
+(`max_per_item` changes this number; 0 means all).
+To get the problems as a list, rather than as messages, use `find_issues()`.
+It validates the document in the same way as `validate_cif()`
+and returns a list of `DdlIssue` objects:
+
+.. doctest::
+
+  >>> for issue in validator.find_issues(cif.read_string(pet_example)):
+  ...     print(issue.kind.name, issue.is_error, issue.tag, issue.line, issue.count)
+  BadValue True _pet_species 2 1
+  BadValue True _pet_weight 2 1
+
+Repeated problems are grouped: all invalid values of one item make one issue,
+as do the duplicated keys of one loop and the missing parents of one item.
+`count` is the number of occurrences and `examples` lists the first ones
+(at most `max_per_item`), each with its `row` in the loop and its `text`.
+Each issue also has `block` (the block name) and `message`
+(the description of the first occurrence).
+Problems that are only reported, such as unknown tags (`UnknownTag`),
+duplicated keys (`DuplicatedKey`) and missing parents (`MissingParent`),
+have `is_error` set to False. A missing mandatory item (`MissingItem`)
+or category key (`MissingKey`) is an error.
+
 Calling `read_ddl()` moves the content of a `Document` to the `Ddl` class,
 leaving the original object empty (it's slightly faster this way).
 `read_ddl()` can be called multiple times to use multiple dictionaries
