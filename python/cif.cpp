@@ -456,6 +456,39 @@ void add_cif(nb::module_& cif) {
   cif.def("quote", &quote, nb::arg("string"));
   cif.def("quote_list", &quote_list);
 
+  nb::class_<DdlIssue> ddl_issue(cif, "DdlIssue");
+  nb::class_<DdlIssue::Example>(ddl_issue, "Example")
+    .def_ro("row", &DdlIssue::Example::row)
+    .def_ro("text", &DdlIssue::Example::text)
+    .def("__repr__", [](const DdlIssue::Example& self) {
+        return gemmi::cat("<gemmi.cif.DdlIssue.Example row ", self.row, ": ", self.text, '>');
+    })
+    ;
+  nb::enum_<DdlIssue::Kind>(ddl_issue, "Kind")
+    .value("UnknownTag", DdlIssue::Kind::UnknownTag)
+    .value("BadValue", DdlIssue::Kind::BadValue)
+    .value("WrongLoop", DdlIssue::Kind::WrongLoop)
+    .value("WrongContext", DdlIssue::Kind::WrongContext)
+    .value("MissingItem", DdlIssue::Kind::MissingItem)
+    .value("MissingKey", DdlIssue::Kind::MissingKey)
+    .value("DuplicatedKey", DdlIssue::Kind::DuplicatedKey)
+    .value("MissingParent", DdlIssue::Kind::MissingParent)
+    ;
+  ddl_issue
+    .def_ro("kind", &DdlIssue::kind)
+    .def_ro("is_error", &DdlIssue::is_error)
+    .def_ro("block", &DdlIssue::block)
+    .def_ro("tag", &DdlIssue::tag)
+    .def_ro("line", &DdlIssue::line)
+    .def_ro("message", &DdlIssue::message)
+    .def_ro("count", &DdlIssue::count)
+    .def_ro("examples", &DdlIssue::examples)
+    .def_ro("profiles", &DdlIssue::profiles)
+    .def("__repr__", [](const DdlIssue& self) {
+        return gemmi::cat("<gemmi.cif.DdlIssue [", self.block, "] ", self.message, '>');
+    })
+    ;
+
   nb::class_<Ddl>(cif, "Ddl")
     .def("__init__", [](Ddl* ddl, gemmi::Logger&& logger,
                         bool print_unknown_tags, bool use_regex,
@@ -474,11 +507,21 @@ void add_cif(nb::module_& cif) {
        nb::arg("use_context")=true, nb::arg("use_linked_groups")=true,
        nb::arg("use_mandatory")=true, nb::arg("use_unique_keys")=true)
     .def_rw("use_deposition_checks", &Ddl::use_deposition_checks)
+    .def_rw("max_per_item", &Ddl::max_per_item)
+    // returns a copy: assign a new list, appending to it has no effect
+    .def_rw("mandatory_profiles", &Ddl::mandatory_profiles)
     .def("set_logger", [](Ddl& self, gemmi::Logger&& logger) { self.logger = std::move(logger); })
     .def("read_ddl", [](Ddl& self, Document& doc) {
         self.read_ddl(std::move(doc));
         doc.clear();
     }, nb::arg("doc"))
-    .def("validate_cif", &Ddl::validate_cif)
+    .def("validate_cif", [](const Ddl& self, const Document& doc) {
+        return self.validate_cif(doc);
+    }, nb::arg("doc"))
+    .def("find_issues", [](const Ddl& self, const Document& doc) {
+        std::vector<DdlIssue> issues;
+        self.validate_cif(doc, &issues);
+        return issues;
+    }, nb::arg("doc"))
     ;
 }
