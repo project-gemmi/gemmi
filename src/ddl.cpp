@@ -2,6 +2,7 @@
 
 #include "gemmi/ddl.hpp"
 #include "gemmi/numb.hpp"  // for as_number
+#include <cstdint>   // for uint32_t, uint64_t
 #include <cmath>      // for INFINITY
 #include <algorithm>  // for find
 #include <functional> // for hash
@@ -48,6 +49,41 @@ std::string row_as_string(cif::Table::Row row) {
   });
 }
 
+// For a single, unquoted canonical decimal key, exact string equality is
+// equivalent to integer equality. Bound the bitmap relative to the row count
+// and retry the ordinary check if any value lies outside that domain.
+bool check_dense_unique_key(const cif::Loop& loop, size_t column,
+                            size_t& first_duplicate, int& duplicates) {
+  const size_t max_domain = size_t(1) << 28;
+  const size_t domain = 4 * std::min(loop.length(), max_domain / 4);
+  std::vector<uint64_t> seen;
+  int count = 0;
+  size_t first = 0;
+  for (size_t row = 0; row < loop.values.size(); row += loop.width()) {
+    const std::string& value = loop.values[row + column];
+    if (value.empty() || value.size() > 9 || (value.size() > 1 && value[0] == '0'))
+      return false;
+    uint32_t number = 0;
+    for (char c : value) {
+      if (!gemmi::is_digit(c))
+        return false;
+      number = number * 10 + (c - '0');
+    }
+    if (number >= domain)
+      return false;
+    if (seen.empty())
+      seen.resize((domain + 63) / 64);
+    uint64_t& word = seen[number / 64];
+    uint64_t bit = uint64_t(1) << (number % 64);
+    if ((word & bit) && count++ == 0)
+      first = row;
+    word |= bit;
+  }
+  first_duplicate = first;
+  duplicates = count;
+  return true;
+}
+
 bool value_in_enumeration(const std::string& raw,
                           const std::vector<std::string>& allowed, bool ignore_case = false) {
   auto contains = [&](const std::string& value) {
@@ -60,6 +96,48 @@ bool value_in_enumeration(const std::string& raw,
   if (!raw.empty() && (raw[0] == '"' || raw[0] == '\'' || raw[0] == ';'))
     return contains(cif::as_string(raw));
   return contains(raw);  // the caller already skipped bare nulls
+}
+
+// Two or three signed canonical decimal fields can fit in one integer key.
+// Each field has a fixed width. Lexical variants use the joined-string path.
+bool append_integer_key(const std::string& value, unsigned bits, uint64_t& key) {
+  const bool negative = !value.empty() && value[0] == '-';
+  size_t i = negative ? 1 : 0;
+  if (i == value.size() ||
+      (value[i] == '0' && (negative || i + 1 != value.size())))
+    return false;
+  const uint64_t limit = uint64_t(1) << (bits - 1);
+  uint64_t number = 0;
+  for (; i != value.size(); ++i) {
+    if (!gemmi::is_digit(value[i]))
+      return false;
+    number = number * 10 + (value[i] - '0');
+    if (number >= limit + negative)
+      return false;
+  }
+  key = (key << bits) | (2 * number - negative);
+  return true;
+}
+
+bool check_integer_tuple_keys(const cif::Loop& loop, const std::vector<int>& columns,
+                              size_t& first_duplicate, int& duplicates) {
+  if (columns.size() < 2 || columns.size() > 3)
+    return false;
+  const unsigned bits = 64 / columns.size();
+  std::unordered_set<uint64_t> seen;
+  int count = 0;
+  size_t first = 0;
+  for (size_t row = 0; row < loop.values.size(); row += loop.width()) {
+    uint64_t key = 0;
+    for (int column : columns)
+      if (!append_integer_key(loop.values[row + column], bits, key))
+        return false;
+    if (!seen.insert(key).second && count++ == 0)
+      first = row;
+  }
+  first_duplicate = first;
+  duplicates = count;
+  return true;
 }
 
 class Ddl1Rules {
@@ -361,20 +439,25 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
         return;
       key_positions.push_back(key_pos);
     }
-    std::unordered_set<std::string> seen_keys;
     size_t dup_row = 0;
     int dup_counter = 0;
-    for (size_t row_pos = 0; row_pos < loop.values.size(); row_pos += loop.width()) {
-      std::string row_key;
-      for (int k : key_positions) {
-        row_key += cif::as_string(loop.values[row_pos + k]);
-        row_key += '\1';
-      }
-      auto r = seen_keys.insert(row_key);
-      if (!r.second) {
-        dup_counter++;
-        if (dup_row == 0)
-          dup_row = row_pos;
+    const bool checked = key_positions.size() == 1
+        ? check_dense_unique_key(loop, key_positions[0], dup_row, dup_counter)
+        : check_integer_tuple_keys(loop, key_positions, dup_row, dup_counter);
+    if (!checked) {
+      std::unordered_set<std::string> seen_keys;
+      for (size_t row_pos = 0; row_pos < loop.values.size(); row_pos += loop.width()) {
+        std::string row_key;
+        for (int k : key_positions) {
+          row_key += cif::as_string(loop.values[row_pos + k]);
+          row_key += '\1';
+        }
+        auto r = seen_keys.insert(row_key);
+        if (!r.second) {
+          dup_counter++;
+          if (dup_row == 0)
+            dup_row = row_pos;
+        }
       }
     }
     if (dup_counter != 0) {

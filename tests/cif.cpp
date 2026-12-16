@@ -182,3 +182,66 @@ TEST_CASE("Intensities::import_f_squared_from_mmcif") {
   CHECK(intensities.data[1].value == doctest::Approx(16.));
   CHECK(intensities.data[1].sigma == doctest::Approx(2.));
 }
+
+TEST_CASE("DDL2 scalar uniqueness preserves lexical keys") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_category\n_category.id a\n_category_key.name '_a.id'\nsave_\n"
+      "save_item\n_item.name '_a.id'\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& message) { messages.push_back(message); };
+  auto check = [&](const char* values, const char* expected) {
+    messages.clear();
+    CHECK(ddl.validate_cif(cif::read_string(std::string("data_x\nloop_\n_a.id\n") +
+                                          values)));
+    REQUIRE(messages.size() == (expected ? 1 : 0));
+    if (expected)
+      CHECK(messages[0] == expected);
+  };
+  check("0 1 1 2 2", "[x] category a has 2 duplicated keys, first one:\n  id=1");
+  check("1 2 1 01 +1 '1' 01 ? . ''",
+        "[x] category a has 5 duplicated keys, first one:\n  id=1");
+  check("999999999 0 999999999",
+        "[x] category a has 1 duplicated key:\n  id=999999999");
+  // only digits, but not canonical decimal numbers: 01 is not 1, 4294967297
+  // does not wrap around to 1
+  check("1 01 001 10 010 0 00", nullptr);
+  check("1 4294967297 5", nullptr);
+  // 16 rows: the numbers below 64 are checked in a bitmap, 64 is not
+  check("0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 64", nullptr);
+  check("0 1 2 3 4 5 6 7 8 9 10 11 12 13 63 63", "[x] category a has 1 duplicated key:\n  id=63");
+}
+
+TEST_CASE("DDL2 canonical integer tuples preserve ordered lexical keys") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_category\n_category.id a\n"
+      "loop_\n_category_key.name\n'_a.h' '_a.k' '_a.l'\nsave_\n"
+      "save_h\n_item.name '_a.h'\nsave_\n"
+      "save_k\n_item.name '_a.k'\nsave_\n"
+      "save_l\n_item.name '_a.l'\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& message) { messages.push_back(message); };
+  auto check = [&](const char* tuples, const char* expected) {
+    messages.clear();
+    CHECK(ddl.validate_cif(cif::read_string(std::string(
+        "data_x\nloop_\n_a.l\n_a.h\n_a.k\n") + tuples)));
+    REQUIRE(messages.size() == (expected ? 1 : 0));
+    if (expected)
+      CHECK(messages[0] == expected);
+  };
+  check("0 -1048576 1048575\n0 1048575 -1048576\n0 -1048576 1048575\n0 1048575 -1048576",
+        "[x] category a has 2 duplicated keys, first one:\n  h=-1048576 + k=1048575 + l=0");
+  check("0 -1 2\n0 -1 2\n0 -01 2\n0 1048576 2\n0 '-1' 2\n0 -01 2\n? . 2\n. ? 2",
+        "[x] category a has 4 duplicated keys, first one:\n  h=-1 + k=2 + l=0");
+  check("0 0 0\n0 -0 0\n0 +0 0\n0 00 0\n0 '0' 0",
+        "[x] category a has 1 duplicated key:\n  h='0' + k=0 + l=0");
+  // An out-of-range field must not spill into the adjacent field.
+  check("0 1 0\n0 -1 0\n0 0 0", nullptr);
+  check("-0 -0 -0\n-0 -0 0\n0 0 0", nullptr);
+  check("0 0 1048576\n0 -1 0", nullptr);
+}
