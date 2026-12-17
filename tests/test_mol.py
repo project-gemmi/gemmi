@@ -847,6 +847,20 @@ aln1 ref_a 1 1 3 3 1 1
         self.assertEqual(chain_b.previous_residue(res).name, 'NCY')
         self.assertIsNone(chain_b.previous_residue(chain_b[0]))
 
+    def test_solved_by_and_starting_model_from_mmcif(self):
+        st = gemmi.read_structure(full_path('1pfe.cif.gz'))
+        self.assertEqual(st.meta.solved_by, 'MOLECULAR REPLACEMENT')
+        self.assertEqual(st.meta.starting_model,
+                         'TROSTIN A - (GCGTACGC)2 COMPLEX')
+        # PDB -> mmCIF -> Structure (5moo has two refinements)
+        st = gemmi.read_structure(full_path('5moo_header.pdb'))
+        self.assertEqual(st.meta.solved_by, 'MOLECULAR REPLACEMENT')
+        self.assertEqual(st.meta.starting_model, '4I8H')
+        doc = st.make_mmcif_document()
+        st2 = gemmi.make_structure_from_block(doc.sole_block())
+        self.assertEqual(st2.meta.solved_by, st.meta.solved_by)
+        self.assertEqual(st2.meta.starting_model, st.meta.starting_model)
+
     def test_read_1pfe_cif(self):
         st = gemmi.read_structure(full_path('1pfe.cif.gz'))
         self.check_1pfe(st)

@@ -693,7 +693,9 @@ void read_refinement_info(cif::Block& block, Structure& st) {
                                             "?pdbx_average_fsc_work",   // 25
                                             "?pdbx_average_fsc_free",   // 26
                                             "?correlation_coeff_I_to_Fcsqd_work", // 27
-                                            "?correlation_coeff_I_to_Fcsqd_free"})) { // 28
+                                            "?correlation_coeff_I_to_Fcsqd_free", // 28
+                                            "?pdbx_method_to_determine_struct", // 29
+                                            "?pdbx_starting_model"})) { // 30
         st.meta.refinement.emplace_back();
         RefinementInfo& ref = st.meta.refinement.back();
         ref.id = row.str(0);
@@ -730,6 +732,11 @@ void read_refinement_info(cif::Block& block, Structure& st) {
         copy_double(row, 26, ref.fsc_free);
         copy_double(row, 27, ref.cc_intensity_work);
         copy_double(row, 28, ref.cc_intensity_free);
+        // stored once per Structure; take the first value given
+        if (st.meta.solved_by.empty())
+          copy_string(row, 29, st.meta.solved_by);
+        if (st.meta.starting_model.empty())
+          copy_string(row, 30, st.meta.starting_model);
     }
     if (st.resolution == 0.) {
       const std::string* em_res = block.find_value("_em_3d_reconstruction.resolution");
