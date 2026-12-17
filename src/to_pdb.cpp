@@ -217,6 +217,9 @@ void write_site_records(const Structure& st, std::ostream& os) {
                         member.auth.res_id.name.c_str(),
                         member.auth.chain_name.c_str(),
                         member.auth.res_id.seqid.num ? seq.data() : "");
+        // snprintf_z returns the untruncated length; a long chain name must
+        // not move buf + n past the end of the buffer (the line is truncated)
+        n = std::min(n, 81);
       }
       if (n < 80)
         std::memset(buf + n, ' ', 80 - n);
