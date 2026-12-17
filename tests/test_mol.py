@@ -29,6 +29,11 @@ def is_written_to_pdb(line, via_cif):
         return False
     return True
 
+# REMARK 3 and 200/230/240 written from Structure.meta when the structure
+# has no raw remarks (e.g. read from mmCIF); they are not the original lines.
+def is_remark_from_meta(line):
+    return line[:10] in ['REMARK   3', 'REMARK 200', 'REMARK 230', 'REMARK 240']
+
 # $ zgrep -P '(^HEADER|CRYST1|SSBOND|ATOM.*SG)' pdb5cfg.ent.gz
 SSBOND_FRAGMENT = """\
 HEADER    LYASE                                   08-JUL-15   5CFG              
@@ -656,6 +661,58 @@ aln1 ref_a 1 1 3 3 1 1
         self.assertEqual(block.get_mmcif_category('_struct_site_gen')[
                          'site_id'][:3], ['AC1', 'AC1', 'AC1'])
 
+    def test_remark_3_200_from_meta(self):
+        # joint X-ray/neutron entry: two refinement and two data collection
+        # blocks, written from Structure.meta when there are no raw remarks
+        pdb_st = gemmi.read_structure(full_path('5moo_header.pdb'))
+        doc = pdb_st.make_mmcif_document()
+        st = gemmi.make_structure_from_block(doc.sole_block())
+        self.assertEqual(len(st.raw_remarks), 0)
+        st.add_model(gemmi.Model(1))
+        lines = st.make_pdb_string().splitlines()
+        remarks = [line for line in lines if line.startswith('REMARK')]
+        self.assertTrue(all(len(line) == 80 for line in remarks))
+        numbers = [int(line[7:10]) for line in remarks]
+        self.assertEqual(numbers, sorted(numbers))
+        self.assertLessEqual({3, 200, 230, 290}, set(numbers))
+        meta = gemmi.read_pdb_string('\n'.join(lines)).meta
+        self.assertEqual(len(meta.refinement), 2)
+        for ref, orig in zip(meta.refinement, st.meta.refinement):
+            for attr in ['resolution_high', 'resolution_low', 'completeness',
+                         'r_all', 'r_work', 'r_free']:
+                self.assertAlmostEqual(getattr(ref, attr), getattr(orig, attr),
+                                       places=2)
+            self.assertEqual(ref.reflection_count, orig.reflection_count)
+            self.assertEqual(ref.rfree_set_count, orig.rfree_set_count)
+        self.assertEqual([e.method for e in meta.experiments],
+                         ['X-RAY DIFFRACTION', 'NEUTRON DIFFRACTION'])
+        for exp, orig in zip(meta.experiments, st.meta.experiments):
+            self.assertEqual(exp.unique_reflections, orig.unique_reflections)
+            self.assertAlmostEqual(exp.reflections.r_merge,
+                                   orig.reflections.r_merge, places=4)
+        diffr = [c.diffractions[0] for c in meta.crystals]
+        self.assertEqual([d.scattering_type for d in diffr], ['x-ray', 'neutron'])
+        self.assertEqual([d.collection_date for d in diffr],
+                         ['2016-02-19', '2016-07-22'])
+        self.assertEqual([d.source for d in diffr],
+                         ['SEALED TUBE', 'NUCLEAR REACTOR'])
+        self.assertEqual([d.beamline for d in diffr], ['', 'BIODIFF'])
+        def software(m):
+            return sorted((s.name, s.version, s.classification.name)
+                          for s in m.software)
+        self.assertEqual(software(meta), software(st.meta))
+
+    def test_remark_200_with_single_crystal(self):
+        # 3dg1_final.cif: two _exptl rows, one crystal, no _reflns.pdbx_diffrn_id
+        st = gemmi.read_structure(full_path('3dg1_final.cif'))
+        self.assertEqual(len(st.meta.experiments), 2)
+        self.assertEqual(len(st.meta.crystals), 1)
+        meta = gemmi.read_pdb_string(st.make_pdb_string()).meta
+        self.assertEqual([c.diffractions[0].temperature for c in meta.crystals],
+                         [100, 100])
+        self.assertEqual(meta.crystals[0].diffractions[0].monochromator,
+                         'SI(111) MONOCHROMATOR')
+
     def test_struct_site_any_block_size(self):
         # _struct_site rows must not depend on the number of items
         # already in the block (vector re-allocation).
@@ -973,7 +1030,10 @@ aln1 ref_a 1 1 3 3 1 1
             st = gemmi.make_structure_from_block(doc[0])
         out_name = get_path_for_tempfile()
         st.write_pdb(out_name)
-        return read_lines_and_remove(out_name)
+        lines = read_lines_and_remove(out_name)
+        if via_cif:
+            lines = [line for line in lines if not is_remark_from_meta(line)]
+        return lines
 
     def test_read_write_1orc(self, via_cif=False):
         path = full_path('1orc.pdb')
@@ -1029,6 +1089,7 @@ aln1 ref_a 1 1 3 3 1 1
                          # input file has no REMARK 2, but it gets generated
                          # from REMARK 3 when going pdb->cif->pdb
                          if line[:10] != 'REMARK   2'
+                         and not is_remark_from_meta(line)
                          and line[:5] != 'TER  ']
         self.assertEqual(expected, [line.rstrip() for line in out_lines])
 
