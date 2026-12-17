@@ -67,6 +67,8 @@ inline DataStats read_dsn6_from_memory(const char* buf, size_t size,
     throw std::runtime_error("DSN6: invalid cell scale in header");
   if (prod_word == 0)
     throw std::runtime_error("DSN6: invalid density scale in header");
+  if (!is_valid_grid_size(n_grid[0], n_grid[1], n_grid[2], sizeof(float)))
+    throw std::runtime_error("DSN6: invalid grid size in header");
 
   const double cell_mult = 1.0 / cell_scale;
   grid.set_unit_cell(cell_mult * header(9),
