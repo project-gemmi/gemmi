@@ -250,7 +250,7 @@ int GEMMI_MAIN(int argc, char **argv) {
           }
           std::string path = p.options[Dir].arg;
           path += '/';
-          path += rb.block.name;
+          path += as_file_name(rb.block.name);
           path += ".mtz";
           if (verbose)
             fprintf(stderr, "Writing %s ...\n", path.c_str());

@@ -175,6 +175,23 @@ $ gemmi mtz2cif tests/5e5z.mtz -
 1 2 2 f 38.249 0.3855 61.841 0.3117
 ''')
 
+    def test_cif2mtz_dir_block_name(self):
+        # the block name must not make cif2mtz --dir write elsewhere
+        with open(os.path.join(TOP_DIR, 'tests', '4aap-sf-subset.cif')) as f:
+            text = f.read()
+        self.assertEqual(text.count('\ndata_'), 1)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out_dir = os.path.join(tmp_dir, 'a', 'b')
+            os.makedirs(out_dir)
+            cif_path = os.path.join(tmp_dir, 'in.cif')
+            with open(cif_path, 'w') as f:
+                f.write(text.replace('\ndata_r4aapsf\n', '\ndata_../../x:y\n'))
+            subprocess.check_output([GEMMI_PROGRAM, 'cif2mtz',
+                                     '--dir=' + out_dir, cif_path],
+                                    stderr=subprocess.STDOUT)
+            self.assertEqual(os.listdir(out_dir), ['.._.._x_y.mtz'])
+            self.assertFalse(os.path.exists(os.path.join(tmp_dir, 'x:y.mtz')))
+
     def test_contacts_4oz7(self):
         self.do('''\
 $ gemmi contact --maxdist=2.5 --ignore=4 tests/4oz7.pdb

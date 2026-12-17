@@ -275,7 +275,8 @@ Result test_bfactor_models(Structure& st, const Params& params) {
 
   // optionally, write xy file
   if (!params.xy_out.empty()) {
-    std::string path = params.xy_out + "/" + st.name;
+    // st.name is the name of the mmCIF block or of the PDB file
+    std::string path = params.xy_out + "/" + as_file_name(st.name);
     if (!params.chain_name.empty())
       path += "-" + params.chain_name;
     path += ".xy";
