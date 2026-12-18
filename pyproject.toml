@@ -33,6 +33,10 @@ classifiers = [
   "Programming Language :: Python",
 ]
 
+[project.optional-dependencies]
+# NumPy is needed only by functions and properties that return arrays
+numpy = ["numpy"]
+
 [tool.scikit-build]
 #build-dir = "/tmp/gemmi_build2/{wheel_tag}"
 experimental = true  # needed for install-dir starting with '/'
