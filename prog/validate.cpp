@@ -22,8 +22,8 @@ namespace cif = gemmi::cif;
 namespace {
 
 enum OptionIndex {
-  Quiet=4, Fast, Stat, Context, Ddl, NoRegex, NoMandatory, NoUniqueKeys,
-  Parents, Depo, Recurse, Monomer, Zscore, Ccd, AuditDate
+  Quiet=4, Fast, Stat, Context, Ddl, NoRegex, NoMandatory, Mandatory,
+  NoUniqueKeys, Parents, Depo, Recurse, Monomer, Zscore, Ccd, AuditDate
 };
 const option::Descriptor Usage[] = {
   { NoOp, 0, "", "", Arg::None, "Usage: " EXE_NAME " [options] FILE [...]"
@@ -45,14 +45,18 @@ const option::Descriptor Usage[] = {
     "  --no-regex  \tSkip regex checking" },
   { NoMandatory, 0, "", "no-mandatory", Arg::None,
     "  --no-mandatory  \tSkip checking if mandatory tags are present." },
+  { Mandatory, 0, "", "mandatory", Arg::Required,
+    "  --mandatory=P  \tWhat is mandatory: archive (default), deposition"
+    " or the profiles in file P. Can be repeated." },
   { NoUniqueKeys, 0, "", "no-unique", Arg::None,
     "  --no-unique  \tSkip checking if category keys are unique." },
   { Parents, 0, "p", "", Arg::None,
     "  -p  \tCheck if parent items are present." },
-  // instead of _item_type.code, _pdbx_item_enumeration.value, and _item_range
-  // use _pdbx-prefixed equivalents (_pdbx_item_type.code, etc).
-  { Depo, 0, "", "depo", Arg::None,
-    "  --depo  \tDeposition checks (_pdbx_item_range not _item_range, etc)." },
+  { Depo, 0, "", "deposition-values", Arg::None,
+    "  --deposition-values  \tCheck values against _pdbx_item_type.code,"
+    " _pdbx_item_range and _pdbx_item_enumeration where an item has them"
+    " (instead of the standard _item_type.code, _item_range and"
+    " _item_enumeration)." },
 
   { NoOp, 0, "", "", Arg::None, "\nValidation specific to CCP4 monomer files:" },
   { Monomer, 0, "m", "monomer", Arg::None,
@@ -63,6 +67,8 @@ const option::Descriptor Usage[] = {
     "  --ccd=PATH  \tCCD file for comparison." },
   { AuditDate, 0, "", "audit-on", Arg::Required,
     "  --audit-on=DATE  \tCheck only if CCD component was remediated on DATE." },
+  // old name of --deposition-values, kept so that existing scripts work
+  { Depo, 0, "", "depo", Arg::None, nullptr },
   { 0, 0, 0, 0, 0, 0 }
 };
 
@@ -259,6 +265,23 @@ int GEMMI_MAIN(int argc, char **argv) {
         dict.read_ddl(gemmi::read_cif_gz(ddl->arg));
     } catch (std::runtime_error& e) {
       fprintf(stderr, "Error when reading dictionary: %s\n", e.what());
+      return EXIT_FAILURE;
+    }
+  }
+  if (p.options[Mandatory]) {
+    dict.mandatory_profiles.clear();
+    try {
+      for (option::Option* opt = p.options[Mandatory]; opt; opt = opt->next()) {
+        std::string arg = opt->arg;
+        if (arg == "archive" || arg == "deposition") {
+          dict.mandatory_profiles.push_back(arg);
+        } else {
+          for (std::string& name : dict.read_mandatory_profiles(gemmi::read_cif_gz(opt->arg)))
+            dict.mandatory_profiles.push_back(name);
+        }
+      }
+    } catch (std::runtime_error& e) {
+      fprintf(stderr, "Error when reading mandatory profiles: %s\n", e.what());
       return EXIT_FAILURE;
     }
   }
