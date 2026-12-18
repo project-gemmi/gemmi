@@ -12,12 +12,15 @@
 using namespace gemmi;
 
 void add_write(nb::module_& m, nb::class_<Structure>& structure) {
+  nb::enum_<AtomSitePrecision>(m, "AtomSitePrecision")
+    .value("Conventional", AtomSitePrecision::Conventional)
+    .value("RoundTrip", AtomSitePrecision::RoundTrip);
   nb::class_<MmcifOutputGroups>(m, "MmcifOutputGroups")
     .def(nb::init<bool>())
     .def("__init__", [](MmcifOutputGroups* p, bool all, const nb::kwargs& kwargs) {
       nb::object obj = nb::type<MmcifOutputGroups>()(all);
       for (auto [key, value] : kwargs)
-        if (nb::isinstance<SymopNumbering>(value))
+        if (nb::isinstance<SymopNumbering>(value) || nb::isinstance<AtomSitePrecision>(value))
           obj.attr(key) = value;
         else
           obj.attr(key) = nb::cast<bool>(value);
@@ -60,6 +63,7 @@ void add_write(nb::module_& m, nb::class_<Structure>& structure) {
     DEF_BIT_PROPERTY(group_pdb)
     DEF_BIT_PROPERTY(auth_all)
     .def_rw("symop_numbering", &MmcifOutputGroups::symop_numbering)
+    .def_rw("atom_site_precision", &MmcifOutputGroups::atom_site_precision)
     ;
 #undef DEF_BIT_PROPERTY
 

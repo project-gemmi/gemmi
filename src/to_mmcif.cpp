@@ -3,8 +3,12 @@
 #include <gemmi/to_mmcif.hpp>
 
 #include <cassert>
-#include <cmath>  // for isnan
+#include <cmath>  // for isfinite, isnan
+#include <iomanip>  // for setprecision
+#include <limits>
+#include <locale>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>  // std::pair
 
@@ -100,8 +104,17 @@ std::string site_details_or_fallback(const StructSite& site) {
 }
 
 
-void add_cif_atoms(const Structure& st, cif::Block& block,
-                   bool use_group_pdb, bool auth_all) {
+template<typename T>
+std::string format_atom_site_number(T value, std::ostringstream& stream) {
+  if (!std::isfinite(value))
+    return to_str(value);
+  stream.str(std::string());
+  stream << std::setprecision(std::numeric_limits<T>::max_digits10) << value;
+  return stream.str();
+}
+
+void add_cif_atoms(const Structure& st, cif::Block& block, bool use_group_pdb,
+                   bool auth_all, AtomSitePrecision precision) {
   // atom list
   cif::Loop& atom_loop = block.init_mmcif_loop("_atom_site.", {
       "id",
@@ -149,6 +162,11 @@ void add_cif_atoms(const Structure& st, cif::Block& block,
   if (st.has_d_fraction)
     atom_loop.tags.emplace_back("_atom_site.ccp4_deuterium_fraction");
 
+  const bool round_trip = precision == AtomSitePrecision::RoundTrip;
+  std::ostringstream number_stream;
+  if (round_trip)
+    number_stream.imbue(std::locale::classic());
+
   std::vector<std::string>& vv = atom_loop.values;
   vv.reserve(atom_site_count * atom_loop.tags.size());
   std::vector<std::tuple<int, int, const Atom*>> aniso;
@@ -176,10 +194,17 @@ void add_cif_atoms(const Structure& st, cif::Block& block,
           vv.emplace_back(entity_id);
           vv.emplace_back(label_seq_id);
           vv.emplace_back(pdbx_icode(res));
-          vv.emplace_back(to_str(atom.pos.x));
-          vv.emplace_back(to_str(atom.pos.y));
-          vv.emplace_back(to_str(atom.pos.z));
-          vv.emplace_back(to_str(atom.occ));
+          if (round_trip) {
+            vv.emplace_back(format_atom_site_number(atom.pos.x, number_stream));
+            vv.emplace_back(format_atom_site_number(atom.pos.y, number_stream));
+            vv.emplace_back(format_atom_site_number(atom.pos.z, number_stream));
+            vv.emplace_back(format_atom_site_number(atom.occ, number_stream));
+          } else {
+            vv.emplace_back(to_str(atom.pos.x));
+            vv.emplace_back(to_str(atom.pos.y));
+            vv.emplace_back(to_str(atom.pos.z));
+            vv.emplace_back(to_str(atom.occ));
+          }
           vv.emplace_back(to_str(atom.b_iso));
           vv.emplace_back(atom.charge == 0 ? "?" : std::to_string(atom.charge));
           if (auth_all) {
@@ -1401,7 +1426,7 @@ void update_mmcif_block(const Structure& st, cif::Block& block, MmcifOutputGroup
   }
 
   if (groups.atoms)
-    add_cif_atoms(st, block, groups.group_pdb, groups.auth_all);
+    add_cif_atoms(st, block, groups.group_pdb, groups.auth_all, groups.atom_site_precision);
 
   if (groups.tls && st.meta.get_tls_groups() != nullptr) {
     // pdbx_refine_id doesn't make sense here, but it's required
@@ -1503,7 +1528,8 @@ void add_minimal_mmcif_data(const Structure& st, cif::Block& block) {
   write_cell_parameters(st.cell, cell_span);
   block.set_pair("_symmetry.space_group_name_H-M", cif::quote(st.spacegroup_hm));
   write_ncs_oper(st, block);
-  add_cif_atoms(st, block, /*use_group_pdb=*/false, /*auth_all=*/false);
+  add_cif_atoms(st, block, /*use_group_pdb=*/false, /*auth_all=*/false,
+                AtomSitePrecision::Conventional);
 }
 
 } // namespace gemmi

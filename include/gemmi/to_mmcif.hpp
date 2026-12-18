@@ -13,11 +13,16 @@
 
 namespace gemmi {
 
-/// @brief Control which mmCIF data groups to write to the output.
+/// @brief Formatting of Cartesian coordinates and occupancies in _atom_site.
+enum class AtomSitePrecision : unsigned char {
+  Conventional,  ///< Use Gemmi's conventional coordinate and occupancy precision.
+  RoundTrip      ///< Preserve the stored finite double coordinates and float occupancies.
+};
+
+/// @brief Control which mmCIF data groups to write and how to format them.
 ///
 /// This struct uses bit-fields to selectively enable/disable writing of
-/// individual data blocks and categories in mmCIF output. Each member
-/// corresponds to a major category in the PDBx/mmCIF dictionary.
+/// individual categories and columns in mmCIF output.
 struct MmcifOutputGroups {
   /// @brief Write atom site coordinates (_atom_site category).
   bool atoms:1;
@@ -92,6 +97,8 @@ struct MmcifOutputGroups {
   /// crystal structures with _struct_conn (conn), or with symmetry if the block
   /// has no list and no _struct_conn.
   SymopNumbering symop_numbering = SymopNumbering::PDB;
+  /// @brief Numerical precision for coordinates and occupancies in mmCIF and mmJSON.
+  AtomSitePrecision atom_site_precision = AtomSitePrecision::Conventional;
 
   /// @brief Constructor initializing all groups to the same value.
   /// @param all Set all groups to true (write everything) or false (write nothing).
