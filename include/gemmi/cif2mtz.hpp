@@ -12,6 +12,8 @@
 #ifndef GEMMI_CIF2MTZ_HPP_
 #define GEMMI_CIF2MTZ_HPP_
 
+#include <algorithm>     // for all_of
+#include <array>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -55,6 +57,71 @@ inline bool possible_old_style(const ReflnBlock& rb, DataType data_type) {
       return false;
   }
   return true;
+}
+
+/// @brief Check if any reflection was observed more than once in _refln.
+///
+/// Used to tell unmerged data from merged data in which HKLs repeat under
+/// symmetry for other reasons. These do not count as repeated observations:
+/// - rows without any intensity (both intensity_meas and intensity_sigma null),
+/// - rows that differ in crystal_id, wavelength_id or scale_group_code
+///   (several merged datasets in one loop),
+/// - a pair of Friedel mates, (h k l) and (-h -k -l), also when the reflection
+///   is centric, i.e. when the mates are also related by a rotation.
+///
+/// @param loop The _refln loop
+/// @param sg Space group (null → false is returned)
+/// @return true if at least one reflection has repeated observations
+inline bool has_repeated_observations(const cif::Loop& loop, const SpaceGroup* sg) {
+  if (!sg)
+    return false;
+  std::array<int, 3> hkl_pos, group_pos;
+  std::array<int, 2> value_pos;
+  hkl_pos[0] = loop.find_tag_lc("_refln.index_h");
+  hkl_pos[1] = loop.find_tag_lc("_refln.index_k");
+  hkl_pos[2] = loop.find_tag_lc("_refln.index_l");
+  group_pos[0] = loop.find_tag_lc("_refln.crystal_id");
+  group_pos[1] = loop.find_tag_lc("_refln.wavelength_id");
+  group_pos[2] = loop.find_tag_lc("_refln.scale_group_code");
+  value_pos[0] = loop.find_tag_lc("_refln.intensity_meas");
+  value_pos[1] = loop.find_tag_lc("_refln.intensity_sigma");
+  for (int pos : hkl_pos)
+    if (pos == -1)
+      return false;
+
+  struct Seen {
+    Miller hkl;     // original indices of the first observation
+    bool has_mate;  // the other one was (-h -k -l)
+  };
+  // separate maps for F+ and F-
+  using SeenMaps = std::array<std::unordered_map<Miller, Seen, MillerHash>, 2>;
+  std::map<std::array<std::string, 3>, SeenMaps> groups;
+  ReciprocalAsu asu(sg);
+  GroupOps gops = sg->operations();
+  bool centric = gops.is_centrosymmetric();
+  for (size_t i = 0; i < loop.values.size(); i += loop.width()) {
+    const std::string* row = &loop.values[i];
+    if (std::all_of(value_pos.begin(), value_pos.end(),
+                    [&](int pos) { return pos == -1 || cif::is_null(row[pos]); }))
+      continue;
+    std::array<std::string, 3> group;
+    for (size_t j = 0; j < 3; ++j)
+      if (group_pos[j] != -1)
+        group[j] = row[group_pos[j]];
+    Miller hkl;
+    for (size_t j = 0; j < 3; ++j)
+      hkl[j] = cif::as_int(row[hkl_pos[j]]);
+    auto hkl_sign = asu.to_asu_sign(hkl, gops);
+    bool plus = hkl_sign.second || centric;
+    auto r = groups[group][plus ? 0 : 1].emplace(hkl_sign.first, Seen{hkl, false});
+    if (r.second)
+      continue;
+    Seen& first = r.first->second;
+    if (first.has_mate || hkl != Miller{{-first.hkl[0], -first.hkl[1], -first.hkl[2]}})
+      return true;
+    first.has_mate = true;
+  }
+  return false;
 }
 
 
@@ -328,6 +395,10 @@ struct CifToMtz {
   ///
   /// **Unmerged data:** Extracts diffrn_id and pdbx_image_id to create BATCH column,
   /// creates a dataset per crystal, and uses UnmergedHklMover to put HKLs into ASU.
+  /// The wavelength of a sweep is the one from the sweep tables (_diffrn_radiation and
+  /// _diffrn_radiation_wavelength) or, if absent, the wavelength from ReflnBlock.
+  ///
+  /// The `wavelength` property, if set, overrides wavelengths from the file.
   ///
   /// Missing values ('.' in CIF) become NAN in MTZ. The M/ISYM and BATCH columns
   /// are automatically added for unmerged data.
@@ -501,6 +572,13 @@ struct CifToMtz {
           sweep.frame_ids.insert(frame);
         }
       }
+      for (auto& sweep_pair : sweeps) {
+        SweepInfo& si = sweep_pair.second;
+        if (!std::isnan(wavelength))
+          si.wavelength = (float) wavelength;
+        else if (si.wavelength == 0.f && rb.wavelength > 0)
+          si.wavelength = (float) rb.wavelength;
+      }
 
       // add datasets and set SweepInfo::dataset_id
       for (auto& sweep_pair : sweeps) {
@@ -596,8 +674,9 @@ struct CifToMtz {
   /// **Mode 'a' (auto-detect anomalous):** After conversion, analyzes the unique
   /// HKLs under symmetry to detect if data is actually anomalous or unmerged despite
   /// initial classification. Old-style anomalous data is transcribed and converted
-  /// again; old-style data with repeated HKLs is converted as unmerged.
-  /// Otherwise, a warning is logged.
+  /// again; old-style intensities with repeated observations (see
+  /// has_repeated_observations()) are converted as unmerged.
+  /// Otherwise, if HKLs are not unique, a warning is logged.
   ///
   /// **Other modes:** Performs conversion as-is without transformation.
   ///
@@ -626,7 +705,9 @@ struct CifToMtz {
                      " are unique under symmetry; the rest are equivalent to Friedel mates");
         }
       } else if (type_unique.first == DataType::Unmerged) {
-        if (possible_old_style(rb, DataType::Unmerged)) {
+        bool maybe_unmerged = possible_old_style(rb, DataType::Unmerged) &&
+                              rb.refln_loop->has_tag("_refln.intensity_meas");
+        if (maybe_unmerged && has_repeated_observations(*rb.refln_loop, rb.spacegroup)) {
           logger.note("data in ", rb.block.name, " is read as unmerged (",
                       rb.refln_loop->length(), " HKLs, ", type_unique.second,
                       " unique under symmetry).");
@@ -637,6 +718,8 @@ struct CifToMtz {
           logger.err("in ", rb.block.name, ", out of ",
                      rb.refln_loop->length(), " HKLs, only ", type_unique.second,
                      " are unique under symmetry");
+          if (maybe_unmerged)
+            logger.mesg("Possibly unmerged data - you may use option --refln-to=unmerged");
         }
       }
     }

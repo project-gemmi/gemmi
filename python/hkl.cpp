@@ -210,9 +210,11 @@ void add_hkl(nb::module_& m) {
     .def("auto_convert_block_to_mtz", &CifToMtz::auto_convert_block_to_mtz,
          nb::arg("rblock"), nb::arg("logger")=nb::make_tuple(nb::none(), 6),
          nb::arg("mode")='a',
-         "Converts the block as the cif2mtz program does (mode: 'a' auto, "
-         "'f' friedel, 'n' normal). Can modify rblock: old-style anomalous "
-         "data is rewritten in place.")
+         "Converts the block as the cif2mtz program does. Mode: 'a' - auto "
+         "(detects old-style anomalous and unmerged data), 'f' - converts "
+         "old-style anomalous data, 'n' - normal. The program option "
+         "--refln-to=unmerged corresponds to force_unmerged=True, not to a mode. "
+         "Can modify rblock: old-style anomalous data is rewritten in place.")
     ;
 
   nb::class_<MtzToCif>(m, "MtzToCif")
