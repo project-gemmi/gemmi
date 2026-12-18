@@ -1037,6 +1037,28 @@ The first three lines of the previous example can be replaced with:
 
   >>> groups = gemmi.MmcifOutputGroups(False, cell=True, atoms=True)
 
+By default, the atom-site Cartesian coordinates and occupancy use Gemmi's
+conventional precision (up to nine and six significant digits, respectively).
+Select round-trip precision to write enough significant digits to recover each
+finite coordinate (`double`) and raw occupancy (`float`) exactly, including
+signed zero. The same option applies when writing the resulting document as
+mmJSON. The formatting of nonfinite values follows the conventional policy.
+
+.. tab:: C++
+
+    .. code-block:: cpp
+
+      gemmi::MmcifOutputGroups groups(true);
+      groups.atom_site_precision = gemmi::AtomSitePrecision::RoundTrip;
+      auto doc = gemmi::make_mmcif_document(structure, groups);
+
+.. tab:: Python
+
+    .. code-block:: python
+
+      groups = gemmi.MmcifOutputGroups(True, atom_site_precision=gemmi.AtomSitePrecision.RoundTrip)
+      doc = structure.make_mmcif_document(groups)
+
 We also have a convenience function `make_mmcif_headers()` that writes everything except
 the list of atoms (categories `_atom_site` and `_atom_site_anisotrop`).
 These two calls are equivalent:
