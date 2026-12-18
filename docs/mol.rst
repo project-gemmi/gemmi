@@ -294,8 +294,8 @@ and mmCIF, unless noted otherwise:
 - NUMMDL
 - AUTHOR (read-only, i.e. only in PDB -> mmCIF conversion)
 - REMARK 2
-- REMARK 3 (read-only)
-- REMARK 200/230/240 (read-only)
+- REMARK 3 (only the main refinement statistics are written)
+- REMARK 200/230/240 (the highest resolution shell is not written)
 - REMARK 290 (partly-read, but not by default)
 - REMARK 300 (read-only)
 - REMARK 350
@@ -718,8 +718,9 @@ Two record types, REMARK and CONECT, are handled in a special way.
 When a structure is read from the PDB format, **REMARK** records are stored
 in `Structure.raw_remarks`. A subset of them
 (as listed :ref:`above <supported_records>`) is parsed and interpreted,
-but a much smaller subset can be generated -- currently, only
-REMARK 2 (from `Structure.resolution`), 350 (from `Structure.assemblies`)
+but a smaller subset can be generated -- currently, only
+REMARK 2 (from `Structure.resolution`), 3 and 200/230/240 (from `Structure.meta`),
+290 (from the space group), 350 (from `Structure.assemblies`)
 and 800 (from `Structure.sites`).
 When writing a PDB file, if `raw_remarks` are present, they are copied
 to the file and no other REMARKs are added.

@@ -122,6 +122,10 @@ template<> struct Search<rules::loop_value> {
         tmp[0] = ' ';
         for (int i = 0; i <= n; ++i) {
           auto len = gemmi::snprintf_z(tmp+1, 15, "%.3f", ctx.values[i]);
+          // snprintf_z() returns the length of the untruncated output
+          if (len >= 15)
+            gemmi::fail("line ", std::to_string(in.iterator().line),
+                        ": number too long to be written: ", in.string());
           ctx.append(tmp + (i == 0 ? 1 : 0), tmp + 1 + len);
           new_width += len;
         }

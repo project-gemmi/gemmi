@@ -326,6 +326,8 @@ struct Ccp4Base {
       grid->nu = header_i32(1);
       grid->nv = header_i32(2);
       grid->nw = header_i32(3);
+      if (grid->nu <= 0 || grid->nv <= 0 || grid->nw <= 0)
+        fail("Invalid number of columns, rows or sections (NX, NY, NZ): " + path);
       grid->spacegroup = find_spacegroup_by_number(header_i32(23));
       auto pos = axis_positions();
       grid->axis_order = AxisOrder::Unknown;
@@ -402,6 +404,9 @@ struct Ccp4 : public Ccp4Base {
   /// @param default_value Value to use for grid points outside the map region
   /// @param mode Control what transformations to apply (Full, NoSymmetry, or ReorderOnly)
   /// @note Modifies grid dimensions, axis order, and data layout; call after reading header
+  /// @throws std::runtime_error if the axes are not in X, Y, Z order and the
+  ///         grid sampling (MX, MY, MZ) in the header is not valid (not checked
+  ///         for MapSetup::ReorderOnly, which does not use it), see is_valid_grid_size()
   void setup(T default_value, MapSetup mode=MapSetup::Full);
 
   /// @brief Trim the map to a region specified in fractional coordinates.
@@ -503,6 +508,8 @@ void write_data(const std::vector<TMem>& content, FILE* f) {
 template<typename T>
 void Ccp4<T>::read_ccp4_stream(AnyStream& f, const std::string& path) {
   read_ccp4_header(f, path);
+  if (!is_valid_grid_size(grid.nu, grid.nv, grid.nw, sizeof(T)))
+    fail("Map too large (NX, NY, NZ in the header): " + path);
   grid.data.resize(grid.point_count());
   int mode = header_i32(4);
   if (mode == 0)
@@ -536,6 +543,9 @@ void Ccp4<T>::setup(T default_value, MapSetup mode) {
     return;
   // cell sampling does not change
   const std::array<int, 3> sampl = header_3i32(8);
+  if (mode != MapSetup::ReorderOnly &&
+      !is_valid_grid_size(sampl[0], sampl[1], sampl[2], sizeof(T)))
+    fail("setup(): invalid grid sampling (MX, MY, MZ) in the map header");
   // get old metadata
   const std::array<int, 3> pos = axis_positions();
   std::array<int, 3> start = header_3i32(5);
@@ -567,7 +577,7 @@ void Ccp4<T>::setup(T default_value, MapSetup mode) {
   {
     std::vector<T> full(grid.point_count(), default_value);
     int it[3];
-    int idx = 0;
+    size_t idx = 0;
     for (it[2] = start[2]; it[2] < end[2]; it[2]++)
       for (it[1] = start[1]; it[1] < end[1]; it[1]++)
         for (it[0] = start[0]; it[0] < end[0]; it[0]++) {
@@ -634,12 +644,16 @@ void Ccp4<T>::write_ccp4_map(const std::string& path) const {
 /// @param path File path to .map or .map.gz file
 /// @param setup If true, call setup(NAN) to expand and reorder to full cell
 /// @return Ccp4 object with grid data and header
+/// @throws std::runtime_error if the file is not a valid CCP4 map, e.g. if NX, NY
+///         or NZ in the header is not positive or the map is too large to
+///         allocate (see is_valid_grid_size()); std::system_error if it cannot be read
 GEMMI_DLL Ccp4<float> read_ccp4_map(const std::string& path, bool setup);
 
 /// @brief Convenience function to read a CCP4 binary mask.
 /// @param path File path to .msk or mask file
 /// @param setup If true, call setup(-1) to expand to full cell
 /// @return Ccp4 object with int8_t grid data (0=false, non-zero=true)
+/// @throws std::runtime_error, std::system_error as read_ccp4_map()
 GEMMI_DLL Ccp4<int8_t> read_ccp4_mask(const std::string& path, bool setup);
 
 /// @brief Read only the CCP4 header without allocating grid data.

@@ -217,6 +217,9 @@ void write_site_records(const Structure& st, std::ostream& os) {
                         member.auth.res_id.name.c_str(),
                         member.auth.chain_name.c_str(),
                         member.auth.res_id.seqid.num ? seq.data() : "");
+        // snprintf_z returns the untruncated length; a long chain name must
+        // not move buf + n past the end of the buffer (the line is truncated)
+        n = std::min(n, 81);
       }
       if (n < 80)
         std::memset(buf + n, ' ', 80 - n);
@@ -311,6 +314,186 @@ bool write_remark_290(const Structure& st, SymopNumbering numbering,
   return true;
 }
 
+// "2016-02-19" -> "19-FEB-16"; empty string if the date is not in ISO format.
+std::string iso_date_to_pdb_format(const std::string& date) {
+  if (date.size() != 10)
+    return std::string();
+  const char* months = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC???";
+  unsigned month_idx = 10 * (date[5] - '0') + date[6] - '0' - 1;
+  std::string month(months + 3 * std::min(month_idx, 12u), 3);
+  return date.substr(8, 2) + "-" + month + "-" + date.substr(2, 2);
+}
+
+std::string name_with_version(const SoftwareItem& item) {
+  return item.version.empty() ? item.name : item.name + " " + item.version;
+}
+
+// REMARK 3 (refinement); the inverse of read_remark3_line() in pdb.cpp.
+// One "DATA USED IN REFINEMENT." block per RefinementInfo - the reader starts
+// a new RefinementInfo at each such line (e.g. joint X-ray/neutron entries).
+void write_remark_3(const Metadata& meta, std::ostream& os) {
+  if (meta.refinement.empty())
+    return;
+  char buf[88];
+  WRITE("%-80s", "REMARK   3");
+  WRITE("%-80s", "REMARK   3 REFINEMENT.");
+  for (const SoftwareItem& s : meta.software)
+    if (s.classification == SoftwareItem::Refinement)
+      WRITELN("REMARK   3   PROGRAM     : %s", name_with_version(s).c_str());
+  for (const RefinementInfo& ref : meta.refinement) {
+    WRITE("%-80s", "REMARK   3");
+    WRITE("%-80s", "REMARK   3  DATA USED IN REFINEMENT.");
+    if (!std::isnan(ref.resolution_high))
+      WRITELN("REMARK   3   RESOLUTION RANGE HIGH (ANGSTROMS) : %.3f", ref.resolution_high);
+    if (!std::isnan(ref.resolution_low))
+      WRITELN("REMARK   3   RESOLUTION RANGE LOW  (ANGSTROMS) : %.3f", ref.resolution_low);
+    if (!std::isnan(ref.completeness))
+      WRITELN("REMARK   3   COMPLETENESS FOR RANGE        (%%) : %.1f", ref.completeness);
+    if (ref.reflection_count != -1)
+      WRITELN("REMARK   3   NUMBER OF REFLECTIONS             : %d", ref.reflection_count);
+    WRITE("%-80s", "REMARK   3");
+    WRITE("%-80s", "REMARK   3  FIT TO DATA USED IN REFINEMENT.");
+    if (!ref.cross_validation_method.empty())
+      WRITELN("REMARK   3   CROSS-VALIDATION METHOD          : %s",
+              ref.cross_validation_method.c_str());
+    if (!ref.rfree_selection_method.empty())
+      WRITELN("REMARK   3   FREE R VALUE TEST SET SELECTION  : %s",
+              ref.rfree_selection_method.c_str());
+    if (!std::isnan(ref.r_all))
+      WRITELN("REMARK   3   R VALUE     (WORKING + TEST SET) : %.4f", ref.r_all);
+    if (!std::isnan(ref.r_work))
+      WRITELN("REMARK   3   R VALUE            (WORKING SET) : %.4f", ref.r_work);
+    if (!std::isnan(ref.r_free))
+      WRITELN("REMARK   3   FREE R VALUE                     : %.4f", ref.r_free);
+    if (ref.rfree_set_count != -1)
+      WRITELN("REMARK   3   FREE R VALUE TEST SET COUNT      : %d", ref.rfree_set_count);
+    if (!std::isnan(ref.mean_b)) {
+      WRITE("%-80s", "REMARK   3");
+      WRITE("%-80s", "REMARK   3  B VALUES.");
+      WRITELN("REMARK   3   MEAN B VALUE      (OVERALL, A**2) : %.2f", ref.mean_b);
+    }
+  }
+}
+
+// The crystal and diffraction set of an experiment, found through
+// ExperimentInfo::diffraction_ids. If no id matches, a single crystal is
+// taken as the crystal of every experiment; with as many crystals as
+// experiments, they are assumed to be in the same order (as the mmCIF
+// reader assumes for _reflns). The same goes for diffraction sets.
+std::pair<const CrystalInfo*, const DiffractionInfo*>
+find_crystal(const Metadata& meta, size_t exp_idx) {
+  for (const std::string& diffr_id : meta.experiments[exp_idx].diffraction_ids)
+    for (const CrystalInfo& c : meta.crystals)
+      for (const DiffractionInfo& d : c.diffractions)
+        if (d.id == diffr_id)
+          return {&c, &d};
+  size_t n = meta.experiments.size();
+  const CrystalInfo* c = nullptr;
+  if (meta.crystals.size() == 1)
+    c = &meta.crystals[0];
+  else if (meta.crystals.size() == n)
+    c = &meta.crystals[exp_idx];
+  if (!c || c->diffractions.empty())
+    return {c, nullptr};
+  size_t d_idx = c->diffractions.size() == n && meta.crystals.size() == 1 ? exp_idx : 0;
+  return {c, &c->diffractions[d_idx]};
+}
+
+// REMARK 200/230/240 (X-ray/neutron/electron data collection), one block per
+// experiment; the inverse of read_remark_200_230_240() in pdb.cpp.
+// Software, method and starting model are not per experiment in Metadata,
+// so they are written only once, in the first block.
+void write_remark_200_230_240(const Metadata& meta, std::ostream& os) {
+  char buf[88];
+  for (size_t i = 0; i != meta.experiments.size(); ++i) {
+    const ExperimentInfo& e = meta.experiments[i];
+    auto cd = find_crystal(meta, i);
+    const CrystalInfo* c = cd.first;
+    const DiffractionInfo* d = cd.second;
+    std::string scattering = d ? to_lower(d->scattering_type) : "";
+    std::string method = to_upper(e.method);
+    int num = 200;
+    if (scattering == "neutron" ||
+        (scattering.empty() && method.find("NEUTRON") != std::string::npos))
+      num = 230;
+    else if (scattering == "electron" ||
+             (scattering.empty() && method.find("ELECTRON") != std::string::npos))
+      num = 240;
+    auto item = [&](const char* key, const std::string& value) {
+      if (!value.empty())
+        WRITELN("REMARK %3d  %-30s : %s", num, key, value.c_str());
+    };
+    auto number = [&](const char* key, double value, const char* fmt) {
+      if (!std::isnan(value)) {
+        char val[32];
+        snprintf_z(val, 32, fmt, value);
+        item(key, val);
+      }
+    };
+    WRITELN("REMARK %3d", num);
+    WRITELN("REMARK %3d EXPERIMENTAL DETAILS", num);
+    item("EXPERIMENT TYPE", e.method);
+    if (d) {
+      item("DATE OF DATA COLLECTION", iso_date_to_pdb_format(d->collection_date));
+      number("TEMPERATURE           (KELVIN)", d->temperature, "%g");
+    }
+    if (c) {
+      if (!std::isnan(c->ph))
+        number("PH", c->ph, "%g");
+      else
+        item("PH", c->ph_range);
+    }
+    if (e.number_of_crystals != -1)
+      item("NUMBER OF CRYSTALS USED", std::to_string(e.number_of_crystals));
+    if (d) {
+      if (num == 230) {
+        item("NEUTRON SOURCE", d->source);
+      } else if (d->source == "SYNCHROTRON") {
+        item("SYNCHROTRON              (Y/N)", "Y");
+        item("RADIATION SOURCE", d->synchrotron);
+      } else {
+        item("RADIATION SOURCE", d->source);
+        item("X-RAY GENERATOR MODEL", d->source_type);
+      }
+      item("BEAMLINE", d->beamline);
+      if (d->mono_or_laue)
+        item("MONOCHROMATIC OR LAUE    (M/L)", std::string(1, d->mono_or_laue));
+      item("WAVELENGTH OR RANGE        (A)", d->wavelengths);
+      item("MONOCHROMATOR", d->monochromator);
+      item("OPTICS", d->optics);
+      item("DETECTOR TYPE", d->detector);
+      item("DETECTOR MANUFACTURER", d->detector_make);
+    }
+    if (i == 0)
+      for (const SoftwareItem& s : meta.software) {
+        if (s.classification == SoftwareItem::DataReduction)
+          item("INTENSITY-INTEGRATION SOFTWARE", name_with_version(s));
+        else if (s.classification == SoftwareItem::DataScaling)
+          item("DATA SCALING SOFTWARE", name_with_version(s));
+      }
+    if (e.unique_reflections != -1)
+      item("NUMBER OF UNIQUE REFLECTIONS", std::to_string(e.unique_reflections));
+    const ReflectionsInfo& rf = e.reflections;
+    number("RESOLUTION RANGE HIGH      (A)", rf.resolution_high, "%.3f");
+    number("RESOLUTION RANGE LOW       (A)", rf.resolution_low, "%.3f");
+    number("COMPLETENESS FOR RANGE     (%)", rf.completeness, "%.1f");
+    number("DATA REDUNDANCY", rf.redundancy, "%.3f");
+    number("R MERGE                    (I)", rf.r_merge, "%.5f");
+    number("R SYM                      (I)", rf.r_sym, "%.5f");
+    number("<I/SIGMA(I)> FOR THE DATA SET", rf.mean_I_over_sigma, "%.4f");
+    if (i == 0) {
+      if (!meta.solved_by.empty())
+        WRITELN("REMARK %3d METHOD USED TO DETERMINE THE STRUCTURE: %s",
+                num, meta.solved_by.c_str());
+      for (const SoftwareItem& s : meta.software)
+        if (s.classification == SoftwareItem::Phasing)
+          WRITELN("REMARK %3d SOFTWARE USED: %s", num, name_with_version(s).c_str());
+      if (!meta.starting_model.empty())
+        WRITELN("REMARK %3d STARTING MODEL: %s", num, meta.starting_model.c_str());
+    }
+  }
+}
+
 // REMARK number of a line from Structure::raw_remarks, or -1.
 int remark_number(const std::string& line) {
   if (line.size() < 10 || line.compare(0, 7, "REMARK ") != 0)
@@ -334,6 +517,8 @@ void write_remarks(const Structure& st, SymopNumbering numbering,
     WRITE("%-80s", "REMARK   2");
     WRITE("REMARK   2 RESOLUTION. %7.2f %-49s", st.resolution, "ANGSTROMS.");
   }
+  write_remark_3(st.meta, os);
+  write_remark_200_230_240(st.meta, os);
   write_remark_290(st, numbering, os);
   if (!st.assemblies.empty()) {
     const char* preface[] = {
@@ -532,15 +717,8 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
 
   // HEADER
   if (!opt.minimal_file) {
-    const char* months = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC???";
-    const std::string& date =
-      st.get_info("_pdbx_database_status.recvd_initial_deposition_date");
-    std::string pdb_date;
-    if (date.size() == 10) {
-      unsigned month_idx = 10 * (date[5] - '0') + date[6] - '0' - 1;
-      std::string month(months + 3 * std::min(month_idx, 13u), 3);
-      pdb_date = date.substr(8, 2) + "-" + month + "-" + date.substr(2, 2);
-    }
+    std::string pdb_date = iso_date_to_pdb_format(
+        st.get_info("_pdbx_database_status.recvd_initial_deposition_date"));
     // "classification" in PDB == _struct_keywords.pdbx_keywords in mmCIF
     const std::string& keywords = st.get_info("_struct_keywords.pdbx_keywords");
     if (!pdb_date.empty() || !keywords.empty() || !entry_id.empty())

@@ -265,6 +265,14 @@ bool starts_with_pdb_code(const std::string& s) {
           gemmi::is_pdb_code(s.substr(0, 4)));
 }
 
+std::string as_file_name(const std::string& name) {
+  std::string s = name;
+  for (char& c : s)
+    if (c == '/' || c == '\\' || c == ':')
+      c = '_';
+  return s;
+}
+
 std::vector<std::string>
 OptParser::paths_from_args_or_file(int opt, int other) {
   std::vector<std::string> paths;

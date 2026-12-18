@@ -60,6 +60,12 @@ class TestAlignment(unittest.TestCase):
         st.assign_best_sequences([seq1+'A', seq1])
         self.assertEqual(len(st.entities[0].full_sequence), 129)
         self.assertEqual(st.entities[0].subchains, ['Axp', 'Bxp'])
+        # without a model there is nothing to align (it used to crash)
+        st.clear_sequences()
+        del st[0]
+        self.assertEqual(len(st), 0)
+        st.assign_best_sequences([seq1])
+        self.assertEqual(len(st.entities[0].full_sequence), 0)
 
     def test_superposition(self):
         model = gemmi.read_structure(full_path('4oz7.pdb'))[0]

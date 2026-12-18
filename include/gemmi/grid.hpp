@@ -13,7 +13,9 @@
 #define GEMMI_GRID_HPP_
 
 #include <cassert>
+#include <climits>    // for INT_MAX
 #include <cstddef>    // for ptrdiff_t
+#include <limits>
 #include <complex>
 #include <algorithm>  // for fill
 #include <numeric>    // for accumulate
@@ -242,6 +244,23 @@ inline double cubic_interpolation_der(double u, double a, double b, double c, do
 ///
 /// Contains unit cell, space group, grid dimensions, and indexing operations.
 /// Grid indices u, v, w are in the range [0, nu), [0, nv), [0, nw) for valid grids.
+/// @brief Check grid dimensions (e.g. read from a file) before allocating a grid.
+/// @details The dimensions must be positive, nv * nw must fit in int (index
+/// functions such as GridBase::index_q() compute w * nv + v in int), and the
+/// size of the data in bytes must fit in std::ptrdiff_t, so that neither the
+/// allocation size nor the indices overflow.
+/// @param nu,nv,nw Number of grid points along each axis
+/// @param value_size Size of one grid value in bytes
+/// @return true if a grid of this size can be allocated and indexed
+inline bool is_valid_grid_size(int nu, int nv, int nw, size_t value_size) {
+  if (nu <= 0 || nv <= 0 || nw <= 0)
+    return false;
+  double nvw = double(nv) * double(nw);
+  return nvw <= double(INT_MAX) &&
+         nvw * double(nu) * double(value_size) <
+           double(std::numeric_limits<std::ptrdiff_t>::max());
+}
+
 struct GridMeta {
   UnitCell unit_cell;           ///< Unit cell of the crystal
   const SpaceGroup* spacegroup = nullptr;  ///< Space group (may be nullptr for P1)

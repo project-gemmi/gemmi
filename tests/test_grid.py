@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 
 import math
+import os
+import struct
 import sys
 import unittest
 import zlib
@@ -105,6 +107,36 @@ class TestFloatGrid(unittest.TestCase):
         grid.unit_cell = cell2
         grid.set_size_from_spacing(dmin / 2, gemmi.GridSizeRounding.Up)
         self.assertTrue([grid.nu, grid.nv, grid.nw] == [72, 72, 120])
+
+    def test_masked_asu(self):
+        # mask: 0 = point in the asu (iterated over), 1 = symmetry mate
+        for sg_name, cell in [('P 1', (10, 11, 12, 80, 85, 95)),
+                              ('P 1 21 1', (10, 11, 12, 90, 100, 90)),
+                              ('C 1 2 1', (10, 11, 12, 90, 100, 90)),
+                              ('P 21 21 21', (10, 11, 12, 90, 90, 90)),
+                              ('I 41/a', (12, 12, 14, 90, 90, 90)),
+                              ('P 61 2 2', (12, 12, 14, 90, 90, 120)),
+                              ('R 3 :H', (12, 12, 14, 90, 90, 120)),
+                              ('F d -3 m :2', (12, 12, 12, 90, 90, 90))]:
+            grid = gemmi.FloatGrid()
+            grid.spacegroup = gemmi.SpaceGroup(sg_name)
+            grid.set_unit_cell(gemmi.UnitCell(*cell))
+            grid.set_size_from_spacing(1.0, gemmi.GridSizeRounding.Up)
+            asu = grid.masked_asu()
+            points = list(asu)
+            if numpy is not None:
+                mask = asu.mask_array
+                self.assertLessEqual(set(mask.flatten().tolist()), {0, 1})
+                self.assertEqual(len(points), (mask == 0).sum())
+                for p in points:
+                    self.assertEqual(mask[p.u, p.v, p.w], 0)
+            # each grid point is a symmetry mate of exactly one asu point
+            for n, p in enumerate(points):
+                grid.set_value(p.u, p.v, p.w, n + 1)
+            grid.symmetrize_max()
+            self.assertEqual(sum(1 for p in grid if p.value == 0), 0, sg_name)
+            self.assertEqual([grid.get_value(p.u, p.v, p.w) for p in points],
+                             list(range(1, len(points) + 1)), sg_name)
 
     def test_interpolation(self):
         # Setup grids for testing
@@ -252,6 +284,62 @@ class TestCcp4Map(unittest.TestCase):
         span = nonzero_ext.maximum - nonzero_ext.minimum
         volume = span[0] * span[1] * span[2]
         self.assertAlmostEqual(orig_point_count / m.grid.point_count, volume)
+
+    def test_invalid_grid_size(self):
+        def ccp4_bytes(nxyz, mxyz):
+            # MODE 2, axes Z,Y,X (not XYZ order, so setup() reorders data)
+            words = [0] * 256
+            words[0:3] = nxyz
+            words[3] = 2
+            words[7:10] = mxyz
+            words[16:19] = [3, 2, 1]
+            header = bytearray(struct.pack('<256i', *words))
+            struct.pack_into('<6f', header, 40, 10, 10, 10, 90, 90, 90)
+            header[208:212] = b'MAP '
+            header[212:216] = b'\x44\x41\x00\x00'
+            return bytes(header) + struct.pack('<4f', 1, 2, 3, 4)
+        path = get_path_for_tempfile(suffix='.ccp4')
+        try:
+            # negative or zero MX, MY, MZ: setup() would write out of bounds
+            for mxyz in ([-2, -2, 1], [0, 2, 1]):
+                with open(path, 'wb') as f:
+                    f.write(ccp4_bytes([2, 2, 1], mxyz))
+                with self.assertRaises(RuntimeError):
+                    gemmi.read_ccp4_map(path, setup=True)
+                m = gemmi.read_ccp4_map(path, setup=False)
+                m.setup(0, gemmi.MapSetup.ReorderOnly)  # MX, MY, MZ not used
+                self.assertEqual(m.grid.point_count, 4)
+            # MX * MY * MZ = 2^64, which would wrap to 0
+            with open(path, 'wb') as f:
+                f.write(ccp4_bytes([2, 2, 1], [2**22, 2**22, 2**20]))
+            with self.assertRaises(RuntimeError):
+                gemmi.read_ccp4_map(path, setup=True)
+            # negative NX, NY, NZ; and NX * NY * NZ > 2^64 (would wrap)
+            for nxyz in ([-2, -2, 1], [4194304, 3277, 1342095365]):
+                with open(path, 'wb') as f:
+                    f.write(ccp4_bytes(nxyz, [2, 2, 1]))
+                with self.assertRaises(RuntimeError):
+                    gemmi.read_ccp4_map(path, setup=False)
+        finally:
+            os.remove(path)
+
+    def test_dsn6_invalid_grid_size(self):
+        words = [0] * 256
+        words[0:3] = [-2, 0, 0]       # origin
+        words[3:6] = [1, 1, 1]        # extent
+        words[6:9] = [-1, -1, 1]      # grid sampling
+        words[9:15] = [10, 10, 10, 90, 90, 90]
+        words[15] = 100               # density scale
+        words[17] = 1                 # cell scale
+        words[18] = 100               # endianness probe
+        path = get_path_for_tempfile(suffix='.dsn6')
+        try:
+            with open(path, 'wb') as f:
+                f.write(struct.pack('>256h', *words) + bytes(512))
+            with self.assertRaises(RuntimeError):
+                gemmi.read_dsn6_map(path)
+        finally:
+            os.remove(path)
 
 if __name__ == '__main__':
     unittest.main()

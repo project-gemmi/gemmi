@@ -28,7 +28,8 @@ const Seq* find_best_matching_sequence(const ConstResidueSpan& polymer,
 } // anonymous namespace
 
 void assign_best_sequences(Structure& st, const std::vector<std::string>& fasta_sequences) {
-  if (st.models.empty() && fasta_sequences.empty())
+  // the alignment uses the first model
+  if (st.models.empty() || fasta_sequences.empty())
     return;
   // Fasta sequence can be protein (A->ALA), RNA (A->A) or DNA (A->DA),
   // we treat the three separately.
