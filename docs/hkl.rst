@@ -1038,6 +1038,18 @@ program documentation for details.
 `Cif2Mtz.convert_block_to_mtz()` optionally takes :ref:`Logger <logger>`
 as a second argument.
 
+`CifToMtz.auto_convert_block_to_mtz()` runs the same checks as the
+:ref:`cif2mtz` program with the default `--refln-to=auto`:
+"old-style" anomalous data is rewritten in place in the block,
+and "old-style" unmerged intensities in `_refln` are converted as unmerged.
+They are recognized by repeated observations of the same reflection.
+Rows without intensities, Friedel mates, and rows that differ in
+`crystal_id`, `wavelength_id` or `scale_group_code` are not considered
+repeated observations; if HKLs repeat only in this way, the data is converted
+as merged, with a warning.
+The program options `--unmerged` (or `--refln-to=unmerged`) and `--wavelength`
+correspond to the `force_unmerged` and `wavelength` properties.
+
 .. _xds_ascii:
 
 XDS_ASCII
