@@ -19,6 +19,7 @@
 #define GEMMI_CIF_HPP_
 #include <cassert>
 #include <cstdio>     // for FILE
+#include <cstring>    // for memchr
 #include <iosfwd>     // for size_t, istream
 #include <string>
 
@@ -381,6 +382,49 @@ inline Document read_istream(std::istream &is, size_t bufsize, const char* name,
 
 
 template<typename Rule> struct CheckAction : pegtl::nothing<Rule> {};
+
+// In memory, match a run of simple loop values during syntax checks.
+// Buffered inputs need the discard after each value to reclaim space.
+template<> struct CheckAction<rules::loop_value> : pegtl::nothing<rules::loop_value> {
+  template<typename Rule, pegtl::apply_mode A, pegtl::rewind_mode M,
+           template<typename...> class Action, template<typename...> class Control,
+           pegtl::tracking_mode P, typename Eol, typename Source>
+  static bool match(pegtl::memory_input<P, Eol, Source>& in) {
+    const char* start = in.current();
+    const char* end = in.end();
+    if (start != end && char_table(*start) == 1) {
+      const char* p = start;
+      // Vectorizable subset of ordinary_char and ws_char.
+      while (end - p >= 32) {
+        unsigned char special = 0;
+        for (int i = 0; i != 32; ++i) {
+          unsigned char c = p[i];
+          special |= c != ' ' && c != '\n' && !(c >= '(' && c <= 'Z' && c != ';')
+                     && !(c >= 'a' && c <= 'z');
+        }
+        if (special)
+          break;
+        p += 32;
+      }
+      while (p != end && char_table(*p) != 0)
+        ++p;
+      // Leave a partial token and its preceding separator to the grammar.
+      while (p != start && char_table(p[-1]) == 1)
+        --p;
+      if (p != start) {
+        --p;
+        while (const void* nl = std::memchr(start, Eol::ch, p - start)) {
+          size_t n = static_cast<const char*>(nl) - start + 1;
+          in.bump_to_next_line(n);
+          start += n;
+        }
+        in.bump_in_this_line(p - start);
+        return true;
+      }
+    }
+    return pegtl::match<Rule, A, M, Action, Control>(in);
+  }
+};
 
 template<> struct CheckAction<rules::missing_value> {
   template<typename Input> static void apply(const Input& in) {
