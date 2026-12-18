@@ -5,6 +5,8 @@
 #include <cmath>      // for INFINITY
 #include <algorithm>  // for find
 #include <utility>    // for pair
+#include <cstdint>    // for SIZE_MAX
+#include <unordered_set>
 
 namespace gemmi { namespace cif {
 
@@ -273,7 +275,62 @@ void Ddl::check_audit_conform(const cif::Document& doc) const {
   }
 }
 
-void Ddl::check_mandatory_items(const cif::Block& b) const {
+namespace {
+enum class Log { None, Plain, Located };
+}
+
+// Collects issues in an optional vector and sends them to the logger.
+struct Ddl::Sink {
+  const Logger& logger;
+  const std::string& source;
+  std::vector<DdlIssue>* issues;
+  size_t max_examples;    // Ddl::max_per_item, or SIZE_MAX if it is 0
+  int n_errors = 0;
+  bool in_frame = false;  // issues in save frames do not fail validation
+
+  static DdlIssue make(DdlIssue::Kind kind, bool is_error, const cif::Block& b,
+                       const std::string& tag, int line, std::string msg) {
+    DdlIssue issue;
+    issue.kind = kind;
+    issue.is_error = is_error;
+    issue.block = b.name;
+    issue.tag = tag;
+    issue.line = line;
+    issue.message = std::move(msg);
+    return issue;
+  }
+
+  // Log::Plain logs "[block] msg", Log::Located "source:line [block] msg".
+  void log(Log how, const std::string& block, int line, const std::string& msg) const {
+    if (how == Log::Located)
+      logger.level<3>(source, ':', line, " [", block, "] ", msg);
+    else if (how == Log::Plain)
+      logger.level<3>('[', block, "] ", msg);
+  }
+
+  void add(DdlIssue&& issue, Log how) {
+    log(how, issue.block, issue.line, issue.message);
+    if (in_frame)
+      issue.is_error = false;
+    if (issue.is_error)
+      ++n_errors;
+    if (issues)
+      issues->push_back(std::move(issue));
+  }
+
+  void add(DdlIssue::Kind kind, bool is_error, const cif::Block& b,
+           const std::string& tag, int line, std::string msg, Log how) {
+    add(make(kind, is_error, b, tag, line, std::move(msg)), how);
+  }
+
+  // adds an example to a grouped issue (count is incremented by the caller)
+  void add_example(DdlIssue& issue, int row, std::string text) const {
+    if (issues && issue.examples.size() < max_examples)
+      issue.examples.push_back(DdlIssue::Example{row, std::move(text)});
+  }
+};
+
+void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
   // make a list of items in each category in the block
   std::map<std::string, std::vector<std::string>> categories;
   auto add_category = [&](const std::string& tag) {
@@ -314,7 +371,8 @@ void Ddl::check_mandatory_items(const cif::Block& b) const {
         char mc0 = row.str(1)[0];
         if (mc0 == 'y' && iequal(row.str(0), i->first) &&
             !gemmi::in_vector(i->first.substr(n), cat.second))
-          warn(b, "missing mandatory tag: ", i->first);
+          sink.add(DdlIssue::Kind::MissingItem, true, b, i->first, -1,
+                   "missing mandatory tag: " + i->first, Log::Plain);
         else if (mc0 == 'i')
           implicit_items.push_back(gemmi::to_lower(row.str(0)));
       }
@@ -327,12 +385,14 @@ void Ddl::check_mandatory_items(const cif::Block& b) const {
       if (!gemmi::in_vector(key.substr(n), cat.second) &&
           // check if the key item is implicit (a feature is used in mmcif_ddl.dic)
           !in_vector(key, implicit_items))
-        warn(b, "missing category key: ", key);
+        sink.add(DdlIssue::Kind::MissingKey, true, b, key, -1,
+                 "missing category key: " + key, Log::Plain);
     }
   }
 }
 
-void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) const {
+void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block,
+                                    Sink& sink) const {
   const std::string& tag1 = loop.tags[0];
   size_t dot_pos = tag1.find('.');
   std::string cat_name = tag1.substr(1, dot_pos - 1);
@@ -344,6 +404,13 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
         return;
       key_positions.push_back(key_pos);
     }
+    auto key_str = [&](size_t row_pos) {
+      return gemmi::join_str(key_positions, " + ", [&](int k) {
+        return gemmi::cat(loop.tags[k].substr(dot_pos+1), '=', loop.values[row_pos + k]);
+      });
+    };
+    DdlIssue issue = Sink::make(DdlIssue::Kind::DuplicatedKey, false, block,
+                                loop.tags[key_positions[0]], -1, "");
     std::unordered_set<std::string> seen_keys;
     size_t dup_row = 0;
     int dup_counter = 0;
@@ -358,26 +425,28 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
         dup_counter++;
         if (dup_row == 0)
           dup_row = row_pos;
+        sink.add_example(issue, int(row_pos / loop.width()), key_str(row_pos));
       }
     }
     if (dup_counter != 0) {
-      warn(block, "category ", cat_name, " has ", dup_counter, " duplicated key",
-           dup_counter == 1 ? ":\n  " : "s, first one:\n  ",
-           gemmi::join_str(key_positions, " + ", [&](int k) {
-             return gemmi::cat(loop.tags[k].substr(dot_pos+1), '=', loop.values[dup_row + k]);
-           }));
+      issue.count = dup_counter;
+      issue.message = cat("category ", cat_name, " has ", dup_counter, " duplicated key",
+                          dup_counter == 1 ? ":\n  " : "s, first one:\n  ", key_str(dup_row));
+      sink.add(std::move(issue), Log::Plain);
     }
   }
 }
 
-void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
+void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b, Sink& sink) const {
   cif::Table child_tab = const_cast<cif::Block&>(b).find(link.child_tags);
   if (!child_tab.ok())
     return;
   cif::Table parent_tab = const_cast<cif::Block&>(b).find(link.parent_tags);
   if (!parent_tab.ok()) {
-    warn(b, "missing ", tags_as_str(link.parent_tags),
-         "\n  parent of ", tags_as_str(link.child_tags));
+    sink.add(DdlIssue::Kind::MissingParent, false, b, link.child_tags[0], -1,
+             cat("missing ", tags_as_str(link.parent_tags),
+                 "\n  parent of ", tags_as_str(link.child_tags)),
+             Log::Plain);
     return;
   }
   std::unordered_set<std::string> parent_hashes;
@@ -394,25 +463,34 @@ void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
     }
     */
   }
+  DdlIssue issue = Sink::make(DdlIssue::Kind::MissingParent, false, b,
+                              link.child_tags[0], -1, "");
   int miss_counter = 0;
+  int row_idx = -1;
   std::string first_miss;
   for (const cif::Table::Row row : child_tab) {
+    ++row_idx;
     if (std::all_of(row.begin(), row.end(), cif::is_null))
       continue;
     if (parent_hashes.count(row_as_string(row)) == 0) {
+      std::string miss = gemmi::join_str(row, '+');
       if (miss_counter == 0)
-        first_miss = gemmi::join_str(row, '+');
+        first_miss = miss;
       ++miss_counter;
+      sink.add_example(issue, row_idx, std::move(miss));
     }
   }
-  if (miss_counter != 0)
-    warn(b, miss_counter, " missing parent(s) in item-linked-group ", link.group,
-         ":\n  child:  ", tags_as_str(link.child_tags),
-         "\n  parent: ", tags_as_str(link.parent_tags),
-         "\n  1st miss: ", first_miss);
+  if (miss_counter != 0) {
+    issue.count = miss_counter;
+    issue.message = cat(miss_counter, " missing parent(s) in item-linked-group ", link.group,
+                        ":\n  child:  ", tags_as_str(link.child_tags),
+                        "\n  parent: ", tags_as_str(link.parent_tags),
+                        "\n  1st miss: ", first_miss);
+    sink.add(std::move(issue), Log::Plain);
+  }
 }
 
-void Ddl::check_parents(const cif::Block& b) const {
+void Ddl::check_parents(const cif::Block& b, Sink& sink) const {
   std::unordered_set<std::string> present;
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {
@@ -429,26 +507,39 @@ void Ddl::check_parents(const cif::Block& b) const {
     if (it != item_parents_.end()) {
       const std::string& parent_tag = it->second;
       if (present.count(parent_tag) == 0) {
-        warn(b, "parent tag of ", child_tag, " is absent: ", parent_tag);
+        sink.add(DdlIssue::Kind::MissingParent, false, b, child_tag, -1,
+                 cat("parent tag of ", child_tag, " is absent: ", parent_tag),
+                 Log::Plain);
       } else {
         std::unordered_set<std::string> parent_hashes;
         for (const std::string& parent : const_cast<cif::Block&>(b).find_values(parent_tag))
           if (!cif::is_null(parent))
             parent_hashes.insert(cif::as_string(parent));
+        DdlIssue issue = Sink::make(DdlIssue::Kind::MissingParent, false, b,
+                                    child_tag, -1, "");
+        cif::Column col = const_cast<cif::Block&>(b).find_values(child_tag);
         int missing_counter = 0;
-        for (const std::string& child : const_cast<cif::Block&>(b).find_values(child_tag))
-          if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0)
+        for (int i = 0; i < col.length(); ++i) {
+          const std::string& child = col[i];
+          if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0) {
             if (missing_counter++ == 0)
               first_missing = cif::as_string(child);
-        if (missing_counter != 0)
-          warn(b, missing_counter, " missing parent(s) of ", child_tag,
-               " in ", parent_tag, ", first one: ", first_missing);
+            sink.add_example(issue, col.item()->type == cif::ItemType::Loop ? i : -1,
+                             cif::as_string(child));
+          }
+        }
+        if (missing_counter != 0) {
+          issue.count = missing_counter;
+          issue.message = cat(missing_counter, " missing parent(s) of ", child_tag,
+                              " in ", parent_tag, ", first one: ", first_missing);
+          sink.add(std::move(issue), Log::Plain);
+        }
       }
     }
   }
   for (const ParentLink& link : parents_)
     if (present.find(link.child_tags[0]) != present.end())
-      check_parent_link(link, b);
+      check_parent_link(link, b, sink);
 }
 
 void Ddl::read_ddl1_block(cif::Block& block) {
@@ -569,44 +660,69 @@ static const char* wrong_ddl2_context(const cif::Block& dict_block) {
   return nullptr;
 }
 
-bool Ddl::validate_cif(const cif::Document& doc) const {
+bool Ddl::validate_cif(const cif::Document& doc, std::vector<DdlIssue>* issues) const {
   bool ok = true;
   for (const cif::Block& b : doc.blocks)
-    if (!validate_block(b, doc.source))
+    if (!validate_block(b, doc.source, issues))
       ok = false;
   return ok;
 }
 
-bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
-  bool ok = true;
+bool Ddl::validate_block(const cif::Block& b, const std::string& source,
+                         std::vector<DdlIssue>* issues) const {
+  size_t max_examples = max_per_item > 0 ? (size_t) max_per_item : SIZE_MAX;
+  Sink sink{logger, source, issues, max_examples};
+  return check_block(b, sink);
+}
+
+bool Ddl::check_block(const cif::Block& b, Sink& sink) const {
+  using Kind = DdlIssue::Kind;
+  const int n_errors_before = sink.n_errors;
   std::string msg;
-  auto err = [&](const cif::Item& item, const std::string& s) {
-    ok = false;
-    logger.level<3>(source, ':', item.line_number, " [", b.name, "] ", s);
+  auto err = [&](Kind kind, const cif::Item& item, const std::string& tag,
+                 const std::string& s, Log log=Log::Located) {
+    sink.add(kind, true, b, tag, item.line_number, s, log);
+  };
+  auto unknown = [&](const std::string& tag) {
+    if (print_unknown_tags)
+      sink.add(Kind::UnknownTag, false, b, tag, -1, "unknown tag " + tag, Log::Plain);
+  };
+  // validates one column of a loop; only the first invalid value is reported
+  auto check_column = [&](const cif::Item& item, size_t col, const std::string& tag,
+                          auto& rules) {
+    const cif::Loop& loop = item.loop;
+    const size_t ncol = loop.tags.size();
+    for (size_t j = col; j < loop.values.size(); j += ncol)
+      if (!rules.validate_value(loop.values[j], &msg)) {
+        DdlIssue issue = Sink::make(Kind::BadValue, true, b, tag, item.line_number,
+                                    cat(tag, ": ", msg));
+        sink.add_example(issue, int(j / ncol), cif::as_string(loop.values[j]));
+        sink.add(std::move(issue), Log::Located);
+        break; // stop after first error to avoid clutter
+      }
   };
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {
       const std::string& tag = item.pair[0];
       cif::Block* dict_block = find_rules(tag);
       if (!dict_block) {
-        if (print_unknown_tags)
-          warn(b, "unknown tag ", tag);
+        unknown(tag);
         continue;
       }
       // validate pair
       if (major_version == 1) {
         Ddl1Rules rules(*dict_block);
         if (rules.is_list() == Trinary::Yes)
-          err(item, tag + " must be a list");
+          err(Kind::WrongLoop, item, tag, tag + " must be a list");
         if (!rules.validate_value(item.pair[1], &msg))
-          err(item, msg);
+          err(Kind::BadValue, item, tag, msg);
       } else {
         if (use_context)
           if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
-            err(item, tag + bad_ctx);
+            err(Kind::WrongContext, item, tag, tag + bad_ctx);
         Ddl2Rules rules(*dict_block, this, tag);
         if (!rules.validate_value(item.pair[1], &msg))
-          err(item, msg);
+          err(Kind::BadValue, item, tag, msg);
       }
     } else if (item.type == cif::ItemType::Loop) {
       const size_t ncol = item.loop.tags.size();
@@ -614,50 +730,45 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
         const std::string& tag = item.loop.tags[i];
         cif::Block* dict_block = find_rules(tag);
         if (!dict_block) {
-          if (print_unknown_tags)
-            warn(b, "unknown tag ", tag);
+          unknown(tag);
           continue;
         }
         // validate column in loop
         if (major_version == 1) {
           Ddl1Rules rules(*dict_block);
           if (rules.is_list() == Trinary::No)
-            err(item, tag + " in list");
-          for (size_t j = i; j < item.loop.values.size(); j += ncol)
-            if (!rules.validate_value(item.loop.values[j], &msg)) {
-              err(item, cat(tag, ": ", msg));
-              break; // stop after first error to avoid clutter
-            }
+            err(Kind::WrongLoop, item, tag, tag + " in list");
+          check_column(item, i, tag, rules);
         } else {
           if (use_context)
             if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
-              err(item, tag + bad_ctx);
+              err(Kind::WrongContext, item, tag, tag + bad_ctx);
           Ddl2Rules rules(*dict_block, this, tag);
-          for (size_t j = i; j < item.loop.values.size(); j += ncol)
-            if (!rules.validate_value(item.loop.values[j], &msg)) {
-              err(item, cat(tag, ": ", msg));
-              break; // stop after first error to avoid clutter
-            }
+          check_column(item, i, tag, rules);
         }
       }
     } else if (item.type == cif::ItemType::Frame) {
-      validate_block(item.frame, source);
+      // issues in save frames are reported, but do not fail validation
+      bool in_frame = sink.in_frame;
+      sink.in_frame = true;
+      check_block(item.frame, sink);
+      sink.in_frame = in_frame;
     }
   }
 
   if (major_version == 2) {
     if (use_mandatory)
-      check_mandatory_items(b);
+      check_mandatory_items(b, sink);
     if (use_unique_keys) {
       for (const cif::Item& item : b.items)
         if (item.type == cif::ItemType::Loop)
-          check_unique_keys_in_loop(item.loop, b);
+          check_unique_keys_in_loop(item.loop, b, sink);
     }
     if (use_parents)
-      check_parents(b);
+      check_parents(b, sink);
   }
 
-  return ok;
+  return sink.n_errors == n_errors_before;
 }
 
 void Ddl::read_ddl(cif::Document&& doc) {

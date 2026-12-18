@@ -14,6 +14,41 @@
 
 namespace gemmi { namespace cif {
 
+/// A problem found by Ddl::validate_cif() or Ddl::validate_block().
+/// Repeated problems of one kind are grouped: one DdlIssue per item for
+/// invalid values, per loop for duplicated keys, and per item or linked
+/// group for missing parents, with the number of occurrences in `count`.
+struct DdlIssue {
+  enum class Kind : unsigned char {
+    UnknownTag,     ///< tag not defined in the dictionary (print_unknown_tags)
+    BadValue,       ///< wrong type, out of range, not allowed or not matching the regex
+    WrongLoop,      ///< DDL1: item that must be in a loop is not, or vice versa
+    WrongContext,   ///< DDL2: item for PDB internal use or deprecated (use_context)
+    MissingItem,    ///< mandatory item is absent (use_mandatory)
+    MissingKey,     ///< category key is absent (use_mandatory)
+    DuplicatedKey,  ///< repeated category key in a loop (use_unique_keys)
+    MissingParent,  ///< parent item or parent value is absent (use_parents)
+  };
+  /// One occurrence of a grouped problem.
+  struct Example {
+    int row;           ///< row of the loop (0-based); -1 if not in a loop
+    std::string text;  ///< the invalid value, the duplicated key, etc.
+  };
+  Kind kind = Kind::UnknownTag;
+  /// True if the issue makes validation fail; false if it is only reported.
+  /// Issues in save frames are only reported (is_error is false).
+  bool is_error = false;
+  std::string block;    ///< name of the block or save frame
+  std::string tag;      ///< tag of the item (of the first item for a group); may be empty
+  int line = -1;        ///< line number of the item in the file; -1 if not applicable
+  /// Description of the (first) occurrence, without the location.
+  std::string message;
+  int count = 1;        ///< number of occurrences
+  /// The first occurrences (at most Ddl::max_per_item, unless it is 0);
+  /// empty for issues that occur only once per item or category.
+  std::vector<Example> examples;
+};
+
 /// Represents a CIF dictionary (DDL1 or DDL2 ontology) for validation.
 ///
 /// A DDL (Data Definition Language) dictionary defines the structure, constraints,
@@ -55,6 +90,10 @@ struct GEMMI_DLL Ddl {
   /// Validate unique keys in loops (DDL2 _item_linked.key_id).
   /// If true, checks that unique key values don't repeat.
   bool use_unique_keys = true;
+
+  /// How many occurrences of a repeated problem (e.g. duplicated keys in
+  /// one loop) are stored in DdlIssue::examples; 0 means all.
+  int max_per_item = 10;
 
   /// Use PDBx deposition-specific validation checks.
   /// If true, uses _pdbx-prefixed dictionary items instead of standard ones
@@ -100,11 +139,13 @@ struct GEMMI_DLL Ddl {
   /// Checks all blocks in the document and reports validation errors
   /// via the configured logger.
   ///
-  /// @param doc The CIF document to validate
+  /// @param doc    The CIF document to validate
+  /// @param issues If not null, every issue found is appended to it
   /// @return true if validation passes, false if errors are found
   ///
   /// @see validate_block() to validate individual blocks
-  bool validate_cif(const cif::Document& doc) const;
+  bool validate_cif(const cif::Document& doc,
+                    std::vector<DdlIssue>* issues=nullptr) const;
 
   /// Validate a single CIF block against this dictionary.
   ///
@@ -116,10 +157,21 @@ struct GEMMI_DLL Ddl {
   /// - Parent-child relationships (if use_parents=true)
   /// - Unknown tags (if print_unknown_tags=true)
   ///
+  /// A missing mandatory item or category key (with use_mandatory) counts
+  /// as an error. Unknown tags, duplicated keys and missing parents are
+  /// reported, but do not change the result.
+  ///
+  /// In a loop, only the first invalid value of each item is reported.
+  /// Duplicated keys and missing parents are logged as a count with the first
+  /// occurrence; issues gets one DdlIssue for them, with the count and up to
+  /// max_per_item examples.
+  ///
   /// @param b      The CIF block to validate
   /// @param source Source identifier for error messages (e.g., block name or filename)
+  /// @param issues If not null, every issue found is appended to it
   /// @return true if validation passes, false if errors are found
-  bool validate_block(const cif::Block& b, const std::string& source) const;
+  bool validate_block(const cif::Block& b, const std::string& source,
+                      std::vector<DdlIssue>* issues=nullptr) const;
 
   /// Check audit conformance fields in a CIF document.
   ///
@@ -160,10 +212,13 @@ private:
     auto iter = name_index_.find(to_lower(name));
     return iter != name_index_.end() ? iter->second : nullptr;
   }
-  void check_mandatory_items(const cif::Block& b) const;
-  void check_unique_keys_in_loop(const cif::Loop& loop, const cif::Block& block) const;
-  void check_parents(const cif::Block& b) const;
-  void check_parent_link(const ParentLink& link, const cif::Block& b) const;
+  struct Sink;  // collects and logs issues, defined in ddl.cpp
+  bool check_block(const cif::Block& b, Sink& sink) const;
+  void check_mandatory_items(const cif::Block& b, Sink& sink) const;
+  void check_unique_keys_in_loop(const cif::Loop& loop, const cif::Block& block,
+                                 Sink& sink) const;
+  void check_parents(const cif::Block& b, Sink& sink) const;
+  void check_parent_link(const ParentLink& link, const cif::Block& b, Sink& sink) const;
   void read_ddl1_block(cif::Block& block);
   void read_ddl2_block(cif::Block& block);
 
