@@ -41,8 +41,11 @@ struct LinkHunt {
       for (const auto& iter : monlib.monomers)
         for (const ChemComp::Aliasing& a : iter.second.aliases)
           for (const std::pair<std::string, std::string>& r : a.related) {
-            const ChemComp::Group& gr = ChemComp::is_nucleotide_group(a.group) ? ChemComp::Group::DnaRna : a.group;
-            aliases[gr][r.second].push_back(r.first);
+            aliases[a.group][r.second].push_back(r.first);
+            if (ChemComp::is_nucleotide_group(a.group) && a.group != ChemComp::Group::DnaRna)
+              aliases[ChemComp::Group::DnaRna][r.second].push_back(r.first);
+            if (ChemComp::is_peptide_group(a.group) && a.group != ChemComp::Group::Peptide)
+              aliases[ChemComp::Group::Peptide][r.second].push_back(r.first);
           }
 
     for (const auto& iter : monlib.links) {

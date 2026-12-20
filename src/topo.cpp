@@ -189,7 +189,8 @@ static int atom_name_id(const std::string& s) {
 static void add_polymer_links(PolymerType polymer_type,
                               const Topo::ResInfo& ri1,
                               Topo::ResInfo& ri2,
-                              MonLib* monlib) {
+                              MonLib& monlib,
+                              bool ignore_unknown_links) {
   Topo::Link link;
   link.res1 = ri1.res;
   link.res2 = ri2.res;
@@ -201,8 +202,8 @@ static void add_polymer_links(PolymerType polymer_type,
     std::string ca1 = "CA";
     std::string n = "N";
     std::string ca2 = "CA";
-    if (ri1.orig_chemcomp && !ChemComp::is_peptide_group(ri1.orig_chemcomp->group)) {
-      for (const ChemComp::Aliasing& aliasing : ri1.orig_chemcomp->aliases)
+    if (const ChemComp* cc1 = ri1.orig_chemcomp) {
+      for (const ChemComp::Aliasing& aliasing : cc1->aliases)
         if (ChemComp::is_peptide_group(aliasing.group)) {
           link.aliasing1 = &aliasing;
           if (const std::string* ptr = aliasing.name_from_alias(c))
@@ -211,23 +212,25 @@ static void add_polymer_links(PolymerType polymer_type,
             ca1 = *ptr;
           break;
         }
-      if (!link.aliasing1)
+      if (!link.aliasing1 && !ChemComp::is_peptide_group(cc1->group))
         groups_ok = false;
     }
     ChemComp::Group n_terminus_group = ri2.orig_chemcomp ? ri2.orig_chemcomp->group
                                                          : ChemComp::Group::Null;
-    if (ri2.orig_chemcomp && !ChemComp::is_peptide_group(ri2.orig_chemcomp->group)) {
-      for (const ChemComp::Aliasing& aliasing : ri2.orig_chemcomp->aliases)
+    if (const ChemComp* cc2 = ri2.orig_chemcomp) {
+      for (const ChemComp::Aliasing& aliasing : cc2->aliases)
         if (ChemComp::is_peptide_group(aliasing.group)) {
           link.aliasing2 = &aliasing;
-          n_terminus_group = aliasing.group;
+          if (!ChemComp::is_peptide_group(cc2->group) ||
+              aliasing.group != ChemComp::Group::Peptide)
+            n_terminus_group = aliasing.group;
           if (const std::string* ptr = aliasing.name_from_alias(n))
             n = *ptr;
           if (const std::string* ptr = aliasing.name_from_alias(ca2))
             ca2 = *ptr;
           break;
         }
-      if (!link.aliasing2)
+      if (!link.aliasing2 && !ChemComp::is_peptide_group(cc2->group))
         groups_ok = false;
     }
     for (const Atom& a1 : ri1.res->atoms)
@@ -255,9 +258,9 @@ static void add_polymer_links(PolymerType polymer_type,
                 link.link_id = link.is_cis ? "NMCIS" : "NMTRANS";
               else
                 link.link_id = link.is_cis ? "CIS" : "TRANS";
-            } else if (monlib) {
-              if (!setup_link_if_matches(link, *monlib, c, n))
-                link.link_id = add_auto_chemlink(*monlib,
+            } else if (!ignore_unknown_links) {
+              if (!setup_link_if_matches(link, monlib, c, n))
+                link.link_id = add_auto_chemlink(monlib,
                                                  ri1.res->name, c,
                                                  ri2.res->name, n,
                                                  1.34, 0.04);
@@ -269,26 +272,32 @@ static void add_polymer_links(PolymerType polymer_type,
   } else if (is_polynucleotide(polymer_type)) {
     std::string o3p = "O3'";
     std::string p = "P";
-    if (ri1.orig_chemcomp && !ChemComp::is_nucleotide_group(ri1.orig_chemcomp->group)) {
-      for (const ChemComp::Aliasing& aliasing : ri1.orig_chemcomp->aliases)
+    if (const ChemComp* cc1 = ri1.orig_chemcomp) {
+      for (const ChemComp::Aliasing& aliasing : cc1->aliases)
         if (ChemComp::is_nucleotide_group(aliasing.group)) {
           link.aliasing1 = &aliasing;
           if (const std::string* o3p_ptr = aliasing.name_from_alias(o3p))
             o3p = *o3p_ptr;
           break;
         }
-      if (!link.aliasing1)
+      if (!link.aliasing1 && !ChemComp::is_nucleotide_group(cc1->group))
         groups_ok = false;
     }
-    if (ri2.orig_chemcomp && !ChemComp::is_nucleotide_group(ri2.orig_chemcomp->group)) {
-      for (const ChemComp::Aliasing& aliasing : ri2.orig_chemcomp->aliases)
+    ChemComp::Group p_group = ri2.orig_chemcomp ? ri2.orig_chemcomp->group
+                                                : ChemComp::Group::Null;
+    if (const ChemComp* cc2 = ri2.orig_chemcomp) {
+      for (const ChemComp::Aliasing& aliasing : cc2->aliases)
         if (ChemComp::is_nucleotide_group(aliasing.group)) {
           link.aliasing2 = &aliasing;
-          if (const std::string* p_ptr = aliasing.name_from_alias(p))
-            p = *p_ptr;
-          break;
+          if (cc2->group != ChemComp::Group::SDnaRna)
+            p_group = aliasing.group;
+          if (p_group == ChemComp::Group::SDnaRna)
+            break;
         }
-      if (!link.aliasing2)
+      if (link.aliasing2)
+        if (const std::string* p_ptr = link.aliasing2->name_from_alias(p))
+          p = *p_ptr;
+      if (!link.aliasing2 && !ChemComp::is_nucleotide_group(cc2->group))
         groups_ok = false;
     }
     for (const Atom& a1 : ri1.res->atoms)
@@ -302,10 +311,25 @@ static void add_polymer_links(PolymerType polymer_type,
             link.atom1_name_id = atom_name_id(a1.name);
             link.atom2_name_id = atom_name_id(a2.name);
             if (groups_ok) {
-              link.link_id = "p";
-            } else if (monlib) {
-              if (!setup_link_if_matches(link, *monlib, o3p, p))
-                link.link_id = add_auto_chemlink(*monlib,
+              if (p_group == ChemComp::Group::SDnaRna) {
+                bool invert;
+                const ChemLink* match;
+                const ChemComp::Aliasing *al1, *al2;
+                std::tie(match, invert, al1, al2) =
+                  monlib.match_link(*link.res1, o3p, link.alt1, *link.res2, p, link.alt2);
+                if (match && !invert) {
+                  link.link_id = match->id;
+                  link.aliasing1 = al1;
+                  link.aliasing2 = al2;
+                } else {
+                  link.link_id = "sp";
+                }
+              } else {
+                link.link_id = "p";
+              }
+            } else if (!ignore_unknown_links) {
+              if (!setup_link_if_matches(link, monlib, o3p, p))
+                link.link_id = add_auto_chemlink(monlib,
                                                  ri1.res->name, o3p,
                                                  ri2.res->name, p,
                                                  1.606, 0.02);
@@ -436,14 +460,44 @@ void Topo::apply_restraints_from_link(Link& link, const MonLib& monlib) {
     logger.err("LINK between different conformers: ", link.alt1, " (in ",
                link.res1->name, ") and ", link.alt2, " (in ", link.res2->name, ").");
   // aliases are a new feature - introduced in 2022
-  if (link.aliasing1 || link.aliasing2) {
+  if ((link.aliasing1 && !link.aliasing1->related.empty()) ||
+      (link.aliasing2 && !link.aliasing2->related.empty())) {
     std::unique_ptr<Restraints> rt_copy(new Restraints(*rt));
-    if (link.aliasing1)
-      for (const auto& p : link.aliasing1->related)
-        rt_copy->rename_atom(Restraints::AtomId{1, p.second}, p.first);
-    if (link.aliasing2)
-      for (const auto& p : link.aliasing2->related)
-        rt_copy->rename_atom(Restraints::AtomId{2, p.second}, p.first);
+    auto apply_aliasing = [](Restraints& r, int comp, const ChemComp::Aliasing& aliasing) {
+      auto map_id = [&](Restraints::AtomId& id) {
+        if (id.comp == comp)
+          if (const std::string* real_id = aliasing.name_from_alias(id.atom))
+            id.atom = *real_id;
+      };
+      for (Restraints::Bond& bond : r.bonds) {
+        map_id(bond.id1);
+        map_id(bond.id2);
+      }
+      for (Restraints::Angle& angle : r.angles) {
+        map_id(angle.id1);
+        map_id(angle.id2);
+        map_id(angle.id3);
+      }
+      for (Restraints::Torsion& tor : r.torsions) {
+        map_id(tor.id1);
+        map_id(tor.id2);
+        map_id(tor.id3);
+        map_id(tor.id4);
+      }
+      for (Restraints::Chirality& chir : r.chirs) {
+        map_id(chir.id_ctr);
+        map_id(chir.id1);
+        map_id(chir.id2);
+        map_id(chir.id3);
+      }
+      for (Restraints::Plane& plane : r.planes)
+        for (Restraints::AtomId& id : plane.ids)
+          map_id(id);
+    };
+    if (link.aliasing1 && !link.aliasing1->related.empty())
+      apply_aliasing(*rt_copy, 1, *link.aliasing1);
+    if (link.aliasing2 && !link.aliasing2->related.empty())
+      apply_aliasing(*rt_copy, 2, *link.aliasing2);
     rt = rt_copy.get();
     rt_storage.push_back(std::move(rt_copy));
   }
@@ -467,25 +521,40 @@ void Topo::initialize_refmac_topology(Structure& st, Model& model0,
       chain_infos.emplace_back(sub, chain, ent);
     }
 
-  // add modifications from MODRES records (Refmac's extension)
-  for (const ModRes& modres : st.mod_residues)
-    if (!modres.mod_id.empty()) {
-      for (Topo::ChainInfo& chain_info : chain_infos)
-        if (chain_info.chain_ref.name == modres.chain_name) {
-          for (Topo::ResInfo& res_info : chain_info.res_infos)
-            if (*res_info.res == modres.res_id)
-              res_info.add_mod(modres.mod_id, nullptr, '\0');
-        }
-    }
-
-  // setup pointers to monomers and links in the polymer
-  for (ChainInfo& ci : chain_infos) {
+  // setup pointers to monomers
+  for (ChainInfo& ci : chain_infos)
     for (ResInfo& ri : ci.res_infos) {
       auto it = monlib.monomers.find(ri.res->name);
       if (it != monlib.monomers.end())
         ri.orig_chemcomp = &it->second;
       // orig_chemcomp is left null for missing monomers
     }
+
+  // add modifications from MODRES records (Refmac's extension)
+  for (const ModRes& modres : st.mod_residues)
+    if (!modres.mod_id.empty()) {
+      const ChemMod* chem_mod = monlib.get_mod(modres.mod_id);
+      ChemLink::Side mod_side;
+      if (chem_mod && chem_mod->comp_id.empty())
+        mod_side.group = ChemComp::read_group(chem_mod->group_id);
+      for (Topo::ChainInfo& chain_info : chain_infos)
+        if (chain_info.chain_ref.name == modres.chain_name) {
+          for (Topo::ResInfo& res_info : chain_info.res_infos)
+            if (*res_info.res == modres.res_id) {
+              const ChemComp::Aliasing* aliasing = nullptr;
+              if (res_info.orig_chemcomp && mod_side.group != ChemComp::Group::Null)
+                for (const ChemComp::Aliasing& al : res_info.orig_chemcomp->aliases)
+                  if (mod_side.matches_group(al.group)) {
+                    aliasing = &al;
+                    break;
+                  }
+              res_info.add_mod(modres.mod_id, aliasing, '\0');
+            }
+        }
+    }
+
+  // setup links in the polymer
+  for (ChainInfo& ci : chain_infos) {
     // setup polymer links
     if (ci.polymer && !ci.res_infos.empty()) {
       // handling of microheterogeneities makes it more complicated
@@ -497,8 +566,7 @@ void Topo::initialize_refmac_topology(Structure& st, Model& model0,
         auto group_end = ci.group_end(group_begin);
         for (auto ri = group_begin; ri != group_end; ++ri)
           for (auto prev_ri = prev_begin; prev_ri != prev_end; ++prev_ri) {
-            MonLib* monlib_ptr = ignore_unknown_links ? nullptr : &monlib;
-            add_polymer_links(ci.polymer_type, *prev_ri, *ri, monlib_ptr);
+            add_polymer_links(ci.polymer_type, *prev_ri, *ri, monlib, ignore_unknown_links);
           }
         prev_begin = group_begin;
         prev_end = group_end;
