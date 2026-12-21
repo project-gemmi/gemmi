@@ -227,13 +227,19 @@ struct GEMMI_DLL MonLib {
       return side.comp == res_name;
     auto it = monomers.find(res_name);
     if (it != monomers.end()) {
-      for (const ChemComp::Aliasing& a : it->second.aliases)
-        if (side.matches_group(a.group)) {
+      const ChemComp& cc = it->second;
+      for (const ChemComp::Aliasing& a : cc.aliases)
+        if (!cc.is_alternative_aliasing(a) && side.matches_group(a.group)) {
           *aliasing = &a;
           return true;
         }
-      if (side.matches_group(it->second.group))
+      if (side.matches_group(cc.group))
         return true;
+      for (const ChemComp::Aliasing& a : cc.aliases)
+        if (cc.is_alternative_aliasing(a) && side.matches_group(a.group)) {
+          *aliasing = &a;
+          return true;
+        }
     }
     return false;
   }

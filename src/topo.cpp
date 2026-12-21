@@ -204,7 +204,8 @@ static void add_polymer_links(PolymerType polymer_type,
     std::string ca2 = "CA";
     if (const ChemComp* cc1 = ri1.orig_chemcomp) {
       for (const ChemComp::Aliasing& aliasing : cc1->aliases)
-        if (ChemComp::is_peptide_group(aliasing.group)) {
+        if (ChemComp::is_peptide_group(aliasing.group) &&
+            !cc1->is_alternative_aliasing(aliasing)) {
           link.aliasing1 = &aliasing;
           if (const std::string* ptr = aliasing.name_from_alias(c))
             c = *ptr;
@@ -219,7 +220,8 @@ static void add_polymer_links(PolymerType polymer_type,
                                                          : ChemComp::Group::Null;
     if (const ChemComp* cc2 = ri2.orig_chemcomp) {
       for (const ChemComp::Aliasing& aliasing : cc2->aliases)
-        if (ChemComp::is_peptide_group(aliasing.group)) {
+        if (ChemComp::is_peptide_group(aliasing.group) &&
+            !cc2->is_alternative_aliasing(aliasing)) {
           link.aliasing2 = &aliasing;
           if (!ChemComp::is_peptide_group(cc2->group) ||
               aliasing.group != ChemComp::Group::Peptide)
@@ -542,12 +544,23 @@ void Topo::initialize_refmac_topology(Structure& st, Model& model0,
           for (Topo::ResInfo& res_info : chain_info.res_infos)
             if (*res_info.res == modres.res_id) {
               const ChemComp::Aliasing* aliasing = nullptr;
-              if (res_info.orig_chemcomp && mod_side.group != ChemComp::Group::Null)
-                for (const ChemComp::Aliasing& al : res_info.orig_chemcomp->aliases)
-                  if (mod_side.matches_group(al.group)) {
+              if (res_info.orig_chemcomp &&
+                  mod_side.group != ChemComp::Group::Null) {
+                const ChemComp& cc = *res_info.orig_chemcomp;
+                for (const ChemComp::Aliasing& al : cc.aliases)
+                  if (!cc.is_alternative_aliasing(al) &&
+                      mod_side.matches_group(al.group)) {
                     aliasing = &al;
                     break;
                   }
+                if (!aliasing && !mod_side.matches_group(cc.group))
+                  for (const ChemComp::Aliasing& al : cc.aliases)
+                    if (cc.is_alternative_aliasing(al) &&
+                        mod_side.matches_group(al.group)) {
+                      aliasing = &al;
+                      break;
+                    }
+              }
               res_info.add_mod(modres.mod_id, aliasing, '\0');
             }
         }
