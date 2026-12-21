@@ -275,7 +275,7 @@ void add_unitcell(nb::module_& m) {
     .def_ro("gamma", &UnitCell::gamma)
     .def_ro("volume", &UnitCell::volume)
     .def_ro("explicit_matrices", &UnitCell::explicit_matrices)
-    .def_ro("images", &UnitCell::images)
+    .def_ro("images", &UnitCell::images, nb::rv_policy::copy)
     .def_prop_ro("parameters", [](const UnitCell& u) {
         return nb::make_tuple(u.a, u.b, u.c, u.alpha, u.beta, u.gamma);
     })

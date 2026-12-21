@@ -642,6 +642,17 @@ aln1 ref_a 1 1 3 3 1 1
         software['version'][0] = None
         self.assertEqual(input_block.get_mmcif_category('_software'), software)
 
+    def test_metadata_list_is_a_copy(self):
+        st = gemmi.read_structure(full_path('5moo_header.pdb'))
+        software = st.meta.software
+        name = software[0].name
+        item = gemmi.SoftwareItem()
+        item.name = 'X'
+        # the assignment frees the C++ vector that an older list referred to
+        st.meta.software = [item]
+        self.assertEqual([s.name for s in st.meta.software], ['X'])
+        self.assertEqual(software[0].name, name)
+
     def test_5moo_header(self):
         st = gemmi.read_structure(full_path('5moo_header.pdb'))
         self.assertEqual([site.name for site in st.sites],
