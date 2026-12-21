@@ -503,12 +503,12 @@ struct ChemComp {
     Dna,          ///< DNA nucleotide
     Rna,          ///< RNA nucleotide
     DnaRna,       ///< DNA/RNA mixed nucleotide
-    SDnaRna,      ///< Phosphorothioate DNA/RNA nucleotide
     Pyranose,     ///< Pyranose sugar ring
     Ketopyranose, ///< Ketopyranose sugar ring
     Furanose,     ///< Furanose sugar ring
     NonPolymer,   ///< Non-polymer ligand
-    Null          ///< Unset or unknown group
+    Null,         ///< Unset or unknown group
+    SDnaRna       ///< Phosphorothioate DNA/RNA nucleotide
   };
 
   /// Atom in a chemical component.
