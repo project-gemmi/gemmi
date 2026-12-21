@@ -1,9 +1,11 @@
 // Copyright Global Phasing Ltd.
 
 #include "gemmi/ddl.hpp"
-#include "gemmi/numb.hpp"  // for is_numb
+#include "gemmi/numb.hpp"  // for as_number
+#include <cstdint>   // for uint32_t, uint64_t
 #include <cmath>      // for INFINITY
 #include <algorithm>  // for find
+#include <functional> // for hash
 #include <utility>    // for pair
 
 namespace gemmi { namespace cif {
@@ -15,11 +17,6 @@ std::string br(const cif::Block& block) {
 }
 
 enum class Trinary : char { Unset, Yes, No };
-
-bool is_integer(const std::string& s) {
-  auto b = s.begin() + (s[0] == '+' || s[0] == '-' ? 1 : 0);
-  return b != s.end() && std::all_of(b, s.end(), gemmi::is_digit);
-}
 
 // Returns after-dot position if all tags have the same category, otherwise 0.
 size_t common_category(const std::vector<std::string>& v) {
@@ -50,6 +47,232 @@ std::string row_as_string(cif::Table::Row row) {
   return gemmi::join_str(row, '\v', [](const std::string& v) {
       return cif::is_null(v) ? std::string(1, '\0') : cif::as_string(v);
   });
+}
+
+// For a single, unquoted canonical decimal key, exact string equality is
+// equivalent to integer equality. Bound the bitmap relative to the row count
+// and retry the ordinary check if any value lies outside that domain.
+bool check_dense_unique_key(const cif::Loop& loop, size_t column,
+                            size_t& first_duplicate, int& duplicates) {
+  const size_t max_domain = size_t(1) << 28;
+  const size_t domain = 4 * std::min(loop.length(), max_domain / 4);
+  std::vector<uint64_t> seen;
+  int count = 0;
+  size_t first = 0;
+  for (size_t row = 0; row < loop.values.size(); row += loop.width()) {
+    const std::string& value = loop.values[row + column];
+    if (value.empty() || value.size() > 9 || (value.size() > 1 && value[0] == '0'))
+      return false;
+    uint32_t number = 0;
+    for (char c : value) {
+      if (!gemmi::is_digit(c))
+        return false;
+      number = number * 10 + (c - '0');
+    }
+    if (number >= domain)
+      return false;
+    if (seen.empty())
+      seen.resize((domain + 63) / 64);
+    uint64_t& word = seen[number / 64];
+    uint64_t bit = uint64_t(1) << (number % 64);
+    if ((word & bit) && count++ == 0)
+      first = row;
+    word |= bit;
+  }
+  first_duplicate = first;
+  duplicates = count;
+  return true;
+}
+
+bool value_in_enumeration(const std::string& raw,
+                          const std::vector<std::string>& allowed, bool ignore_case = false) {
+  auto contains = [&](const std::string& value) {
+    return gemmi::in_vector(value, allowed) ||
+           (ignore_case && gemmi::in_vector_f([&](const std::string& item) {
+              return item.size() == value.size() &&
+                     std::equal(item.begin(), item.end(), value.begin(), gemmi::isame);
+            }, allowed));
+  };
+  if (!raw.empty() && (raw[0] == '"' || raw[0] == '\'' || raw[0] == ';'))
+    return contains(cif::as_string(raw));
+  return contains(raw);  // the caller already skipped bare nulls
+}
+
+// Two or three signed canonical decimal fields can fit in one integer key.
+// Each field has a fixed width. Lexical variants use the joined-string path.
+bool append_integer_key(const std::string& value, unsigned bits, uint64_t& key) {
+  const bool negative = !value.empty() && value[0] == '-';
+  size_t i = negative ? 1 : 0;
+  if (i == value.size() ||
+      (value[i] == '0' && (negative || i + 1 != value.size())))
+    return false;
+  const uint64_t limit = uint64_t(1) << (bits - 1);
+  uint64_t number = 0;
+  for (; i != value.size(); ++i) {
+    if (!gemmi::is_digit(value[i]))
+      return false;
+    number = number * 10 + (value[i] - '0');
+    if (number >= limit + negative)
+      return false;
+  }
+  key = (key << bits) | (2 * number - negative);
+  return true;
+}
+
+bool check_integer_tuple_keys(const cif::Loop& loop, const std::vector<int>& columns,
+                              size_t& first_duplicate, int& duplicates) {
+  if (columns.size() < 2 || columns.size() > 3)
+    return false;
+  const unsigned bits = 64 / columns.size();
+  std::unordered_set<uint64_t> seen;
+  int count = 0;
+  size_t first = 0;
+  for (size_t row = 0; row < loop.values.size(); row += loop.width()) {
+    uint64_t key = 0;
+    for (int column : columns)
+      if (!append_integer_key(loop.values[row + column], bits, key))
+        return false;
+    if (!seen.insert(key).second && count++ == 0)
+      first = row;
+  }
+  first_duplicate = first;
+  duplicates = count;
+  return true;
+}
+
+// values are short, a loop is faster than a call to memcmp
+bool same_bytes(const char* a, size_t len, const char* b, size_t len2) {
+  if (len != len2)
+    return false;
+  for (size_t i = 0; i != len; ++i)
+    if (a[i] != b[i])
+      return false;
+  return true;
+}
+
+bool same_raw(const std::string& a, const std::string& b) {
+  return same_bytes(a.data(), a.size(), b.data(), b.size());
+}
+
+// Borrow the bytes of as_string(v), or return nullptr for a lone quote.
+const char* value_bytes(const std::string& v, size_t* len) {
+  *len = 0;
+  if (v.empty() || cif::is_null(v))
+    return v.data();
+  size_t trim = 0;
+  if (v[0] == '"' || v[0] == '\'')
+    trim = 2;
+  else if (v[0] == ';' && v.size() > 2 && v[v.size() - 2] == '\n')
+    trim = v[v.size() - 3] == '\r' ? 4 : 3;
+  if (trim > v.size())
+    return nullptr;
+  *len = v.size() - trim;
+  return v.data() + (trim != 0 ? 1 : 0);
+}
+
+// The set borrows column strings, which must remain unchanged while in use.
+class BorrowedValueSet {
+public:
+  bool insert(const std::string& v, const char* p, size_t len) {
+    if (slots_.empty())
+      slots_.resize(16, Slot{nullptr, 0});
+    size_t h = hash(p, len);
+    Slot& slot = find_slot(p, len, h);
+    if (slot.value != nullptr)
+      return true;
+    if (size_ == slots_.size() / 2 && slots_.size() > slots_.max_size() / 2)
+      return false;
+    slot = Slot{&v, h};
+    if (++size_ > slots_.size() / 2)
+      grow();
+    return true;
+  }
+  bool contains(const char* p, size_t len) {
+    return !slots_.empty() && find_slot(p, len, hash(p, len)).value != nullptr;
+  }
+  size_t slot_bytes() const { return slots_.capacity() * sizeof(Slot); }
+private:
+  struct Slot {
+    const std::string* value;
+    size_t hash;
+  };
+  std::vector<Slot> slots_;
+  size_t size_ = 0;
+
+  static size_t hash(const char* p, size_t len) {
+    size_t h = 2166136261U;  // FNV-1a
+    for (size_t i = 0; i != len; ++i)
+      h = (h ^ (unsigned char) p[i]) * 16777619U;
+    return h ^ (h >> 15);  // FNV-1a mixes only upwards, the low bits are used here
+  }
+  Slot& find_slot(const char* p, size_t len, size_t h) {
+    size_t mask = slots_.size() - 1;
+    for (size_t i = h & mask; ; i = (i + 1) & mask) {
+      Slot& slot = slots_[i];
+      if (slot.value == nullptr)
+        return slot;
+      if (slot.hash == h) {
+        size_t len2;
+        const char* candidate = value_bytes(*slot.value, &len2);
+        if (same_bytes(p, len, candidate, len2))
+          return slot;
+      }
+    }
+  }
+  void grow() {
+    std::vector<Slot> old(2 * slots_.size(), Slot{nullptr, 0});
+    old.swap(slots_);
+    size_t mask = slots_.size() - 1;
+    for (const Slot& slot : old)
+      if (slot.value != nullptr) {
+        size_t i = slot.hash & mask;
+        while (slots_[i].value != nullptr)
+          i = (i + 1) & mask;
+        slots_[i] = slot;
+      }
+  }
+};
+
+bool add_parent_values(cif::Column parents, BorrowedValueSet& parent_set) {
+  const std::string* prev = nullptr;
+  size_t len;
+  for (const std::string& parent : parents) {
+    if (!cif::is_null(parent) && !(prev && same_raw(*prev, parent))) {
+      const char* p = value_bytes(parent, &len);
+      if (p == nullptr || !parent_set.insert(parent, p, len))
+        return false;
+    }
+    prev = &parent;
+  }
+  return true;
+}
+
+// Leave the outputs untouched if the caller needs to use the original path.
+bool count_missing_values(BorrowedValueSet& parent_set, cif::Column children,
+                          int& missing_counter, std::string& first_missing) {
+  const std::string* prev = nullptr;
+  size_t len;
+  int counter = 0;
+  const std::string* first = nullptr;
+  bool missing = false;
+  for (const std::string& child : children) {
+    if (!(prev && same_raw(*prev, child))) {
+      missing = false;
+      if (!cif::is_null(child)) {
+        const char* p = value_bytes(child, &len);
+        if (p == nullptr)
+          return false;
+        missing = !parent_set.contains(p, len);
+      }
+    }
+    prev = &child;
+    if (missing && counter++ == 0)
+      first = &child;
+  }
+  missing_counter = counter;
+  if (first)
+    first_missing = cif::as_string(*first);
+  return true;
 }
 
 class Ddl1Rules {
@@ -91,24 +314,24 @@ public:
     if (cif::is_null(value))
       return true;
 
-    if (numb_only_ && !cif::is_numb(value)) {
+    double x = 0;
+    if (numb_only_ || has_range_)
+      x = cif::as_number(value);
+
+    if (numb_only_ && std::isnan(x)) {
       if (msg)
         *msg = "expected number, got: " + value;
       return false;
     }
 
-    if (has_range_) {
-      const double x = cif::as_number(value);
-      if (x < range_low_ || x > range_high_) {
-        if (msg)
-          *msg = "value out of expected range: " + value;
-        return false;
-      }
+    if (has_range_ && (x < range_low_ || x > range_high_)) {
+      if (msg)
+        *msg = "value out of expected range: " + value;
+      return false;
     }
 
     if (!enumeration_.empty()) {
-      std::string v = cif::as_string(value);
-      if (!gemmi::in_vector(v, enumeration_)) {
+      if (!value_in_enumeration(value, enumeration_)) {
         if (msg) {
           *msg = value + " is not one of the allowed values:";
           for (const std::string& e : enumeration_)
@@ -136,10 +359,26 @@ private:
 };
 
 
+// Short plain decimals are always representable in the range of double.
+// Leave exponents, standard uncertainties and unusual forms to as_number().
+bool simple_decimal(const std::string& s) {
+  if (s.empty() || s.size() > 300)
+    return false;
+  size_t i = (s[0] == '+' || s[0] == '-');
+  size_t start = i;
+  while (i < s.size() && gemmi::is_digit(s[i]))
+    ++i;
+  if (i < s.size() && s[i] == '.') {
+    ++i;
+    ++start;
+    while (i < s.size() && gemmi::is_digit(s[i]))
+      ++i;
+  }
+  return i == s.size() && i > start;
+}
+
 class Ddl2Rules {
 public:
-  enum class Type : char { Unset, Int, Float };
-
   Ddl2Rules(cif::Block& b, const Ddl* ddl, const std::string& tag) {
     std::string item_type_code = "_item_type.code";
     std::string item_range = "_item_range.";
@@ -154,11 +393,9 @@ public:
     }
     if (const std::string* code = b.find_value(item_type_code)) {
       type_code_ = cif::as_string(*code);
-      if (type_code_ == "float") {
-        type_ = Type::Float;
-      } else if (type_code_ == "int") {
-        type_ = Type::Int;
-      } else {  // to make it faster, we don't use regex for int and float
+      is_float_ = (type_code_ == "float");
+      // Preserve the legacy rule: the integer type alone never rejects a value.
+      if (!is_float_ && type_code_ != "int") {
         auto it = ddl->regexes().find(type_code_);
         if (it != ddl->regexes().end())
           re_ = &it->second;
@@ -180,22 +417,24 @@ public:
     */
   }
 
+  bool has_checks() const {
+    return is_float_ || re_ || !range_.empty() || !enumeration_.empty();
+  }
+
+  bool has_regex() const { return re_ != nullptr; }
+
   // takes raw value
-  bool validate_value(const std::string& value, std::string* msg) const {
+  bool validate_value(const std::string& value, std::string& msg) const {
     if (cif::is_null(value))
       return true;
-    // int and float have hard-coded checks to avoid more expensive regex checks
-    if (type_ == Type::Float && !cif::is_numb(value)) {
-      if (msg)
-        *msg = "expected number, got: " + value;
+    double x = 0;
+    if (!range_.empty() || (is_float_ && !simple_decimal(value)))
+      x = cif::as_number(value);
+    if (is_float_ && std::isnan(x)) {
+      msg = "expected number, got: " + value;
       return false;
     }
-    if (type_ == Type::Int && !is_integer(value)) {
-      if (msg)
-        *msg = "expected integer, got: " + value;
-    }
     if (!range_.empty()) {
-      const double x = cif::as_number(value);
       bool matches = false;
       for (const auto& r : range_)
         if (r.first == r.second ? x == r.first
@@ -204,39 +443,30 @@ public:
           break;
         }
       if (!matches) {
-        *msg = "value out of expected range: " + value;
+        msg = "value out of expected range: " + value;
         return false;
       }
     }
     if (!enumeration_.empty() && !validate_enumeration(value, msg))
       return false;
     if (re_ && !std::regex_match(cif::as_string(value), *re_)) {
-      *msg = value + " does not match the " + type_code_ + " regex";
+      msg = value + " does not match the " + type_code_ + " regex";
       return false;
     }
     return true;
   }
 
-  bool validate_enumeration(const std::string& val, std::string *msg) const {
-    std::string v = cif::as_string(val);
-    if (gemmi::in_vector(v, enumeration_))
+  bool validate_enumeration(const std::string& val, std::string& msg) const {
+    if (value_in_enumeration(val, enumeration_, icase_))
       return true;
-    if (icase_) {
-      v = gemmi::to_lower(v);
-      if (gemmi::in_vector_f([&v](const std::string& x) { return gemmi::iequal(x, v); },
-                             enumeration_))
-      return true;
-    }
-    if (msg) {
-      *msg = val + " is not one of the allowed values:";
-      for (const std::string& e : enumeration_)
-        *msg += "\n\t" + e;
-    }
+    msg = val + " is not one of the allowed values:";
+    for (const std::string& e : enumeration_)
+      msg += "\n\t" + e;
     return false;
   }
 
 private:
-  Type type_ = Type::Unset;
+  bool is_float_ = false;
   bool icase_ = false;
   std::vector<std::string> enumeration_;
   std::string type_code_;
@@ -349,20 +579,25 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
         return;
       key_positions.push_back(key_pos);
     }
-    std::unordered_set<std::string> seen_keys;
     size_t dup_row = 0;
     int dup_counter = 0;
-    for (size_t row_pos = 0; row_pos < loop.values.size(); row_pos += loop.width()) {
-      std::string row_key;
-      for (int k : key_positions) {
-        row_key += cif::as_string(loop.values[row_pos + k]);
-        row_key += '\1';
-      }
-      auto r = seen_keys.insert(row_key);
-      if (!r.second) {
-        dup_counter++;
-        if (dup_row == 0)
-          dup_row = row_pos;
+    const bool checked = key_positions.size() == 1
+        ? check_dense_unique_key(loop, key_positions[0], dup_row, dup_counter)
+        : check_integer_tuple_keys(loop, key_positions, dup_row, dup_counter);
+    if (!checked) {
+      std::unordered_set<std::string> seen_keys;
+      for (size_t row_pos = 0; row_pos < loop.values.size(); row_pos += loop.width()) {
+        std::string row_key;
+        for (int k : key_positions) {
+          row_key += cif::as_string(loop.values[row_pos + k]);
+          row_key += '\1';
+        }
+        auto r = seen_keys.insert(row_key);
+        if (!r.second) {
+          dup_counter++;
+          if (dup_row == 0)
+            dup_row = row_pos;
+        }
       }
     }
     if (dup_counter != 0) {
@@ -375,6 +610,187 @@ void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) c
   }
 }
 
+namespace {
+
+// Preserve row_as_string()'s distinction between null and empty text.
+const char* row_key_part(const std::string& v, size_t* len) {
+  static const char nul = '\0';
+  if (cif::is_null(v)) {
+    *len = 1;
+    return &nul;
+  }
+  return value_bytes(v, len);
+}
+
+// Hash of a row; false if a value has '\v', the separator in row_as_string(),
+// or cannot be decoded by row_key_part().
+bool row_key_hash(const cif::Table::Row& row, size_t* h) {
+  *h = 2166136261U;  // FNV-1a, with a separator that is not '\v'
+  for (size_t k = 0; k != row.size(); ++k) {
+    size_t len;
+    const char* p = row_key_part(row[k], &len);
+    if (p == nullptr)
+      return false;
+    for (size_t i = 0; i != len; ++i) {
+      if (p[i] == '\v')
+        return false;
+      *h = (*h ^ (unsigned char) p[i]) * 16777619U;
+    }
+    *h = (*h ^ 0x100) * 16777619U;
+  }
+  *h ^= *h >> 15;  // FNV-1a mixes only upwards, the low bits are used here
+  return true;
+}
+
+// Equal row_as_string() if no value has '\v' (rows checked by row_key_hash()).
+bool same_row_key(const cif::Table::Row& a, const cif::Table::Row& b) {
+  for (size_t k = 0; k != a.size(); ++k) {
+    size_t len, len2;
+    const char* p = row_key_part(a[k], &len);
+    const char* p2 = row_key_part(b[k], &len2);
+    if (!same_bytes(p, len, p2, len2))
+      return false;
+  }
+  return true;
+}
+
+bool same_raw_values(const cif::Table::Row& a, const cif::Table::Row& b) {
+  for (size_t k = 0; k != a.size(); ++k)
+    if (!same_raw(a[k], b[k]))
+      return false;
+  return true;
+}
+
+constexpr size_t no_row = size_t(-1);
+
+struct RowSlot {
+  size_t hash;
+  size_t row;
+};
+
+RowSlot& find_row_slot(std::vector<RowSlot>& slots, cif::Table& indexed,
+                       const cif::Table::Row& row, size_t hash) {
+  size_t mask = slots.size() - 1;
+  for (size_t i = hash & mask; ; i = (i + 1) & mask) {
+    RowSlot& slot = slots[i];
+    if (slot.row == no_row ||
+        (slot.hash == hash && same_row_key(row, indexed[slot.row])))
+      return slot;
+  }
+}
+
+bool grow_row_slots(std::vector<RowSlot>& slots) {
+  if (slots.size() > slots.max_size() / 2)
+    return false;
+  std::vector<RowSlot> old(2 * slots.size(), RowSlot{0, no_row});
+  old.swap(slots);
+  size_t mask = slots.size() - 1;
+  for (const RowSlot& slot : old)
+    if (slot.row != no_row) {
+      size_t i = slot.hash & mask;
+      while (slots[i].row != no_row)
+        i = (i + 1) & mask;
+      slots[i] = slot;
+    }
+  return true;
+}
+
+// Index parent rows when they are the smaller or equal side.
+bool count_missing_rows_forward(cif::Table& child_tab, cif::Table& parent_tab,
+                                int& miss_counter, std::string& first_miss) {
+  std::vector<RowSlot> slots(16, RowSlot{0, no_row});
+  size_t distinct_count = 0;
+  for (size_t i = 0; i != parent_tab.length(); ++i) {
+    cif::Table::Row row = parent_tab[i];
+    if (i != 0 && same_raw_values(row, parent_tab[i-1]))
+      continue;
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    RowSlot& slot = find_row_slot(slots, parent_tab, row, h);
+    if (slot.row != no_row)
+      continue;
+    slot = RowSlot{h, i};
+    if (++distinct_count > slots.size() / 2 && !grow_row_slots(slots))
+      return false;
+  }
+  int counter = 0;
+  size_t first = no_row;
+  bool missing = false;
+  for (size_t i = 0; i != child_tab.length(); ++i) {
+    cif::Table::Row row = child_tab[i];
+    if (i == 0 || !same_raw_values(row, child_tab[i-1])) {
+      missing = false;
+      if (!std::all_of(row.begin(), row.end(), cif::is_null)) {
+        size_t h;
+        if (!row_key_hash(row, &h))
+          return false;
+        missing = find_row_slot(slots, parent_tab, row, h).row == no_row;
+      }
+    }
+    if (missing && counter++ == 0)
+      first = i;
+  }
+  miss_counter = counter;
+  if (first != no_row)
+    first_miss = gemmi::join_str(child_tab[first], '+');
+  return true;
+}
+
+// Index the smaller side. A false result leaves the outputs untouched
+// so the caller can retry with joined keys.
+bool count_missing_rows(cif::Table& child_tab, cif::Table& parent_tab,
+                        int& miss_counter, std::string& first_miss) {
+  const size_t nrows = child_tab.length();
+  if (nrows >= parent_tab.length())
+    return count_missing_rows_forward(child_tab, parent_tab, miss_counter, first_miss);
+  std::vector<RowSlot> slots(16, RowSlot{0, no_row});
+  // Each child points to the first row with the same key. All-null rows
+  // have no representative. Parent matches clear the representative's entry.
+  std::vector<size_t> representative(nrows, no_row);
+  size_t distinct_count = 0;
+  for (size_t i = 0; i != nrows; ++i) {
+    cif::Table::Row row = child_tab[i];
+    if (std::all_of(row.begin(), row.end(), cif::is_null))
+      continue;
+    if (i != 0 && representative[i-1] != no_row && same_raw_values(row, child_tab[i-1])) {
+      representative[i] = representative[i-1];
+      continue;
+    }
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    RowSlot& slot = find_row_slot(slots, child_tab, row, h);
+    if (slot.row == no_row) {
+      slot = RowSlot{h, i};
+      representative[i] = i;
+      if (++distinct_count > slots.size() / 2 && !grow_row_slots(slots))
+        return false;
+    } else {
+      representative[i] = slot.row;
+    }
+  }
+  for (size_t i = 0; i != parent_tab.length(); ++i) {
+    cif::Table::Row row = parent_tab[i];
+    if (i != 0 && same_raw_values(row, parent_tab[i-1]))
+      continue;
+    size_t h;
+    if (!row_key_hash(row, &h))
+      return false;
+    const RowSlot& slot = find_row_slot(slots, child_tab, row, h);
+    if (slot.row != no_row)
+      representative[slot.row] = no_row;
+  }
+  for (size_t i = 0; i != nrows; ++i) {
+    size_t first = representative[i];
+    if (first != no_row && representative[first] != no_row && miss_counter++ == 0)
+      first_miss = gemmi::join_str(child_tab[i], '+');
+  }
+  return true;
+}
+
+} // anonymous namespace
+
 void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
   cif::Table child_tab = const_cast<cif::Block&>(b).find(link.child_tags);
   if (!child_tab.ok())
@@ -385,29 +801,20 @@ void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
          "\n  parent of ", tags_as_str(link.child_tags));
     return;
   }
-  std::unordered_set<std::string> parent_hashes;
-  //int dup_counter = 0;
-  for (const cif::Table::Row row : parent_tab) {
-    parent_hashes.insert(row_as_string(row));
-    /* apparently parent group doesn't need to be unique
-    auto ret = parent_hashes.insert(row_as_string(row));
-    if (!ret.second) {
-      ++dup_counter;
-      if (dup_counter < 2)
-        warn(b, "duplicated parent group ", tags_as_str(link.parent_tags), ":\n  ",
-             gemmi::join_str(row, '+'));
-    }
-    */
-  }
   int miss_counter = 0;
   std::string first_miss;
-  for (const cif::Table::Row row : child_tab) {
-    if (std::all_of(row.begin(), row.end(), cif::is_null))
-      continue;
-    if (parent_hashes.count(row_as_string(row)) == 0) {
-      if (miss_counter == 0)
-        first_miss = gemmi::join_str(row, '+');
-      ++miss_counter;
+  if (!count_missing_rows(child_tab, parent_tab, miss_counter, first_miss)) {
+    std::unordered_set<std::string> parent_hashes;
+    for (const cif::Table::Row row : parent_tab)
+      parent_hashes.insert(row_as_string(row));
+    for (const cif::Table::Row row : child_tab) {
+      if (std::all_of(row.begin(), row.end(), cif::is_null))
+        continue;
+      if (parent_hashes.count(row_as_string(row)) == 0) {
+        if (miss_counter == 0)
+          first_miss = gemmi::join_str(row, '+');
+        ++miss_counter;
+      }
     }
   }
   if (miss_counter != 0)
@@ -418,6 +825,13 @@ void Ddl::check_parent_link(const ParentLink& link, const cif::Block& b) const {
 }
 
 void Ddl::check_parents(const cif::Block& b) const {
+  // Drop borrowed indexes before warnings: the logger may mutate the block.
+  std::vector<std::pair<const std::string*, BorrowedValueSet>> parent_sets;
+  size_t parent_sets_bytes = 0;
+  auto drop_parent_sets = [&] {
+    parent_sets.clear();
+    parent_sets_bytes = 0;
+  };
   std::unordered_set<std::string> present;
   for (const cif::Item& item : b.items) {
     if (item.type == cif::ItemType::Pair) {
@@ -434,23 +848,53 @@ void Ddl::check_parents(const cif::Block& b) const {
     if (it != item_parents_.end()) {
       const std::string& parent_tag = it->second;
       if (present.count(parent_tag) == 0) {
+        drop_parent_sets();
         warn(b, "parent tag of ", child_tag, " is absent: ", parent_tag);
       } else {
-        std::unordered_set<std::string> parent_hashes;
-        for (const std::string& parent : const_cast<cif::Block&>(b).find_values(parent_tag))
-          if (!cif::is_null(parent))
-            parent_hashes.insert(cif::as_string(parent));
         int missing_counter = 0;
-        for (const std::string& child : const_cast<cif::Block&>(b).find_values(child_tag))
-          if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0)
-            if (missing_counter++ == 0)
-              first_missing = cif::as_string(child);
-        if (missing_counter != 0)
+        bool ok = true;
+        {
+          BorrowedValueSet new_set;
+          BorrowedValueSet* parent_set = nullptr;
+          for (auto& cached : parent_sets)
+            if (*cached.first == parent_tag) {
+              parent_set = &cached.second;
+              break;
+            }
+          if (!parent_set) {
+            parent_set = &new_set;
+            ok = add_parent_values(const_cast<cif::Block&>(b).find_values(parent_tag), new_set);
+          }
+          ok = ok && count_missing_values(*parent_set,
+                                          const_cast<cif::Block&>(b).find_values(child_tag),
+                                          missing_counter, first_missing);
+          const size_t max_cached_slot_bytes = size_t(1) << 20;
+          if (ok && missing_counter == 0 && parent_set == &new_set && parent_sets.size() < 32 &&
+              new_set.slot_bytes() <= max_cached_slot_bytes - parent_sets_bytes) {
+            parent_sets_bytes += new_set.slot_bytes();
+            parent_sets.emplace_back(&parent_tag, std::move(new_set));
+          }
+        }
+        if (!ok) {
+          drop_parent_sets();
+          std::unordered_set<std::string> parent_hashes;
+          for (const std::string& parent : const_cast<cif::Block&>(b).find_values(parent_tag))
+            if (!cif::is_null(parent))
+              parent_hashes.insert(cif::as_string(parent));
+          for (const std::string& child : const_cast<cif::Block&>(b).find_values(child_tag))
+            if (!cif::is_null(child) && parent_hashes.count(cif::as_string(child)) == 0)
+              if (missing_counter++ == 0)
+                first_missing = cif::as_string(child);
+        }
+        if (missing_counter != 0) {
+          drop_parent_sets();
           warn(b, missing_counter, " missing parent(s) of ", child_tag,
                " in ", parent_tag, ", first one: ", first_missing);
+        }
       }
     }
   }
+  drop_parent_sets();
   for (const ParentLink& link : parents_)
     if (present.find(link.child_tags[0]) != present.end())
       check_parent_link(link, b);
@@ -551,7 +995,8 @@ void Ddl::read_ddl2_block(cif::Block& block) {
   if (use_parents)
     // check child-parent relations from _item_linked
     for (cif::Item& item : block.items) {
-      if (item.type == cif::ItemType::Frame)
+      if (item.type == cif::ItemType::Frame &&
+          item.frame.has_tag("_item_linked.child_name"))
         for (auto row : item.frame.find("_item_linked.", {"child_name", "parent_name"})) {
           std::string child_name = row.str(0);
           std::string parent_name = row.str(1);
@@ -610,7 +1055,7 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
           if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
             err(item, tag + bad_ctx);
         Ddl2Rules rules(*dict_block, this, tag);
-        if (!rules.validate_value(item.pair[1], &msg))
+        if (!rules.validate_value(item.pair[1], msg))
           err(item, msg);
       }
     } else if (item.type == cif::ItemType::Loop) {
@@ -638,11 +1083,22 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
             if (const char* bad_ctx = wrong_ddl2_context(*dict_block))
               err(item, tag + bad_ctx);
           Ddl2Rules rules(*dict_block, this, tag);
-          for (size_t j = i; j < item.loop.values.size(); j += ncol)
-            if (!rules.validate_value(item.loop.values[j], &msg)) {
+          if (!rules.has_checks())
+            continue;
+          // Repeated codes need not be adjacent. Borrow values only until
+          // the first error, when the logger may change the loop.
+          const std::string* valid[256] = {};
+          for (size_t j = i; j < item.loop.values.size(); j += ncol) {
+            const std::string& value = item.loop.values[j];
+            size_t slot = rules.has_regex() ? std::hash<std::string>{}(value) % 256 : 0;
+            if (valid[slot] && *valid[slot] == value)
+              continue;
+            if (!rules.validate_value(value, msg)) {
               err(item, cat(tag, ": ", msg));
               break; // stop after first error to avoid clutter
             }
+            valid[slot] = &value;
+          }
         }
       }
     } else if (item.type == cif::ItemType::Frame) {

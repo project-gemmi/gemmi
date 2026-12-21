@@ -239,7 +239,7 @@ template<> struct Action<rules::item_value> {
   template<typename Input> static void apply(const Input& in, Document& out) {
     Item& last_item = out.items_->back();
     assert(last_item.type == ItemType::Pair);
-    last_item.pair[1] = in.string();
+    last_item.pair[1].assign(in.begin(), in.size());
   }
 };
 template<> struct Action<rules::str_loop> {
@@ -252,14 +252,14 @@ template<> struct Action<rules::loop_tag> {
   template<typename Input> static void apply(const Input& in, Document& out) {
     Item& last_item = out.items_->back();
     assert(last_item.type == ItemType::Loop);
-    last_item.loop.tags.emplace_back(in.string());
+    last_item.loop.tags.emplace_back(in.begin(), in.size());
   }
 };
 template<> struct Action<rules::loop_value> {
   template<typename Input> static void apply(const Input& in, Document& out) {
     Item& last_item = out.items_->back();
     assert(last_item.type == ItemType::Loop);
-    last_item.loop.values.emplace_back(in.string());
+    last_item.loop.values.emplace_back(in.begin(), in.size());
   }
 };
 template<> struct Action<rules::loop> {

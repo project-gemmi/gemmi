@@ -5,6 +5,7 @@
 #include <gemmi/read_cif.hpp>
 #include <gemmi/refln.hpp>     // for ReflnBlock
 #include <gemmi/intensit.hpp>  // for Intensities
+#include <gemmi/ddl.hpp>
 
 namespace cif = gemmi::cif;
 
@@ -90,6 +91,77 @@ TEST_CASE("cif::Block::init_loop") {
   CHECK_EQ(block.find_values("_p.v").at(0), "30");
 }
 
+TEST_CASE("DDL2 repeated values preserve the first validation error") {
+  cif::Ddl ddl;
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
+  ddl.logger.threshold = 5;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_a\n_item.name '_a.v'\n"
+      "loop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  CHECK(ddl.validate_cif(cif::read_string("data_x\nloop_\n_a.v\nA A B B")));
+  CHECK(messages.empty());
+  // the repeated invalid value is reported once; a value that only has the
+  // size of the previous valid one is checked
+  struct Case { const char* values; const char* first_bad; };
+  for (Case c : {Case{"A A BAD BAD WORSE", "BAD"}, Case{"BAD BAD A", "BAD"}, Case{"A C C", "C"}}) {
+    messages.clear();
+    CHECK_FALSE(ddl.validate_cif(cif::read_string(
+        std::string("data_x\nloop_\n_a.v\n") + c.values)));
+    REQUIRE(messages.size() == 1);
+    CHECK(messages[0].find(std::string(c.first_bad) + " is not one of the allowed values:") !=
+          std::string::npos);
+  }
+}
+
+TEST_CASE("DDL2 repeated codes and plain decimals still report invalid values") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "loop_\n_item_type_list.code\n_item_type_list.construct\ncode '[A-Z]+'\n"
+      "save_a\n_item.name '_a.c'\n_item_type.code code\nsave_\n"
+      "save_b\n_item.name '_a.v'\n_item_type.code float\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
+  CHECK_FALSE(ddl.validate_cif(cif::read_string(
+      "data_x\nloop_\n_a.c _a.v\nA +.5 B -2. A 1.2(3) C 4e2 bad -.\n")));
+  REQUIRE(messages.size() == 2);
+  CHECK(messages[0].find("bad does not match") != std::string::npos);
+  CHECK(messages[1].find("expected number, got: -.") != std::string::npos);
+}
+
+TEST_CASE("DDL2 repeated values see changes made by a logger callback") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_a\n_item.name '_a.v'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"
+      "save_b\n_item.name '_a.w'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  auto doc = cif::read_string("data_x\nloop_\n_a.v _a.w\nA A\nA A\nBAD BAD\n");
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    // the next column has not been checked yet; make its last value valid
+    doc.blocks[0].find_values("_a.w")[2] = "B";
+  };
+  CHECK_FALSE(ddl.validate_cif(doc));
+  REQUIRE(messages.size() == 1);
+  CHECK(messages[0].find("_a.v: BAD is not one") != std::string::npos);
+  messages.clear();
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    throw std::runtime_error(msg);
+  };
+  doc.blocks[0].find_values("_a.w")[2] = "BAD";
+  CHECK_THROWS_AS(ddl.validate_cif(doc), std::runtime_error);
+  CHECK(messages.size() == 1);
+}
+
 TEST_CASE("Intensities::import_f_squared_from_mmcif") {
   cif::Document doc = cif::read_string(
       "data_r\n"
@@ -109,4 +181,67 @@ TEST_CASE("Intensities::import_f_squared_from_mmcif") {
   CHECK(intensities.data[0].sigma == doctest::Approx(10.));
   CHECK(intensities.data[1].value == doctest::Approx(16.));
   CHECK(intensities.data[1].sigma == doctest::Approx(2.));
+}
+
+TEST_CASE("DDL2 scalar uniqueness preserves lexical keys") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_category\n_category.id a\n_category_key.name '_a.id'\nsave_\n"
+      "save_item\n_item.name '_a.id'\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& message) { messages.push_back(message); };
+  auto check = [&](const char* values, const char* expected) {
+    messages.clear();
+    CHECK(ddl.validate_cif(cif::read_string(std::string("data_x\nloop_\n_a.id\n") +
+                                          values)));
+    REQUIRE(messages.size() == (expected ? 1 : 0));
+    if (expected)
+      CHECK(messages[0] == expected);
+  };
+  check("0 1 1 2 2", "[x] category a has 2 duplicated keys, first one:\n  id=1");
+  check("1 2 1 01 +1 '1' 01 ? . ''",
+        "[x] category a has 5 duplicated keys, first one:\n  id=1");
+  check("999999999 0 999999999",
+        "[x] category a has 1 duplicated key:\n  id=999999999");
+  // only digits, but not canonical decimal numbers: 01 is not 1, 4294967297
+  // does not wrap around to 1
+  check("1 01 001 10 010 0 00", nullptr);
+  check("1 4294967297 5", nullptr);
+  // 16 rows: the numbers below 64 are checked in a bitmap, 64 is not
+  check("0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 64", nullptr);
+  check("0 1 2 3 4 5 6 7 8 9 10 11 12 13 63 63", "[x] category a has 1 duplicated key:\n  id=63");
+}
+
+TEST_CASE("DDL2 canonical integer tuples preserve ordered lexical keys") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_category\n_category.id a\n"
+      "loop_\n_category_key.name\n'_a.h' '_a.k' '_a.l'\nsave_\n"
+      "save_h\n_item.name '_a.h'\nsave_\n"
+      "save_k\n_item.name '_a.k'\nsave_\n"
+      "save_l\n_item.name '_a.l'\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& message) { messages.push_back(message); };
+  auto check = [&](const char* tuples, const char* expected) {
+    messages.clear();
+    CHECK(ddl.validate_cif(cif::read_string(std::string(
+        "data_x\nloop_\n_a.l\n_a.h\n_a.k\n") + tuples)));
+    REQUIRE(messages.size() == (expected ? 1 : 0));
+    if (expected)
+      CHECK(messages[0] == expected);
+  };
+  check("0 -1048576 1048575\n0 1048575 -1048576\n0 -1048576 1048575\n0 1048575 -1048576",
+        "[x] category a has 2 duplicated keys, first one:\n  h=-1048576 + k=1048575 + l=0");
+  check("0 -1 2\n0 -1 2\n0 -01 2\n0 1048576 2\n0 '-1' 2\n0 -01 2\n? . 2\n. ? 2",
+        "[x] category a has 4 duplicated keys, first one:\n  h=-1 + k=2 + l=0");
+  check("0 0 0\n0 -0 0\n0 +0 0\n0 00 0\n0 '0' 0",
+        "[x] category a has 1 duplicated key:\n  h='0' + k=0 + l=0");
+  // An out-of-range field must not spill into the adjacent field.
+  check("0 1 0\n0 -1 0\n0 0 0", nullptr);
+  check("-0 -0 -0\n-0 -0 0\n0 0 0", nullptr);
+  check("0 0 1048576\n0 -1 0", nullptr);
 }
