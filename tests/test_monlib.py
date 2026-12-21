@@ -182,5 +182,172 @@ class TestMonLib(unittest.TestCase):
         # Missing angle restraint HN-N-C.
 
 
+# Hand-written monomer library: peptide residues AAA, BBB (null C alias),
+# NCA (null CA alias) and the TRANS and CIS peptide links.
+PEPTIDE_MONLIB = """
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.group
+AAA peptide
+BBB peptide
+NCA peptide
+
+data_comp_AAA
+_chem_comp.id AAA
+_chem_comp.type 'L-peptide'
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+AAA N N
+AAA CA C
+AAA C C
+AAA O O
+
+data_comp_BBB
+_chem_comp.id BBB
+_chem_comp.type 'L-peptide'
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+BBB N N
+BBB CA C
+BBB C C
+BBB O O
+loop_
+_chem_comp_alias.comp_id
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+BBB peptide . C
+
+data_comp_NCA
+_chem_comp.id NCA
+_chem_comp.type 'L-peptide'
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+NCA N N
+NCA CA C
+NCA C C
+NCA O O
+loop_
+_chem_comp_alias.comp_id
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+NCA peptide . CA
+
+data_link_list
+loop_
+_chem_link.id
+_chem_link.comp_id_1
+_chem_link.mod_id_1
+_chem_link.group_comp_1
+_chem_link.comp_id_2
+_chem_link.mod_id_2
+_chem_link.group_comp_2
+_chem_link.name
+TRANS . . peptide . . peptide TRANS
+CIS . . peptide . . peptide CIS
+
+data_link_TRANS
+loop_
+_chem_link_bond.link_id
+_chem_link_bond.atom_1_comp_id
+_chem_link_bond.atom_id_1
+_chem_link_bond.atom_2_comp_id
+_chem_link_bond.atom_id_2
+_chem_link_bond.type
+_chem_link_bond.value_dist
+_chem_link_bond.value_dist_esd
+TRANS 1 C 2 N SINGLE 1.337 0.011
+
+data_link_CIS
+loop_
+_chem_link_bond.link_id
+_chem_link_bond.atom_1_comp_id
+_chem_link_bond.atom_id_1
+_chem_link_bond.atom_2_comp_id
+_chem_link_bond.atom_id_2
+_chem_link_bond.type
+_chem_link_bond.value_dist
+_chem_link_bond.value_dist_esd
+CIS 1 C 2 N SINGLE 1.337 0.011
+"""
+
+def make_peptide_monlib():
+    monlib = gemmi.MonLib()
+    monlib.read_monomer_doc(gemmi.cif.read_string(PEPTIDE_MONLIB))
+    return monlib
+
+def make_peptide_structure(name1, name2):
+    # C1 at the origin and N2 at 1.33 A. CA1 and CA2 lie on the same side
+    # of the C-N bond (omega 0, cis) in this geometry.
+    st = gemmi.Structure()
+    model = gemmi.Model(1)
+    chain = gemmi.Chain("A")
+    coords1 = {"N": (-1.3, -0.8, 0.0), "CA": (-0.5, 1.2, 0.0),
+               "C": (0.0, 0.0, 0.0), "O": (0.5, -1.0, 0.0)}
+    coords2 = {"N": (1.33, 0.0, 0.0), "CA": (1.83, 1.2, 0.0),
+               "C": (2.5, 0.0, 0.0), "O": (2.5, -1.2, 0.0)}
+    for i, (name, coords) in enumerate(((name1, coords1), (name2, coords2))):
+        res = gemmi.Residue()
+        res.name = name
+        res.seqid = gemmi.SeqId(i + 1, ' ')
+        for atom_name, xyz in coords.items():
+            atom = gemmi.Atom()
+            atom.name = atom_name
+            atom.element = gemmi.Element(atom_name[0])
+            atom.pos = gemmi.Position(*xyz)
+            atom.occ = 1.0
+            atom.b_iso = 20.0
+            res.add_atom(atom)
+        chain.add_residue(res)
+    model.add_chain(chain)
+    st.add_model(model)
+    st.setup_entities()
+    return st
+
+
+class TestMonLibAliases(unittest.TestCase):
+    def test_null_alias_does_not_match_empty_atom_name(self):
+        monlib = make_peptide_monlib()
+        res1 = gemmi.Residue()
+        res1.name = 'BBB'  # C is blocked by a null alias
+        res2 = gemmi.Residue()
+        res2.name = 'AAA'
+        # An atom with an empty name must not match the blocked C.
+        self.assertIsNone(monlib.match_link(res1, '', '\0', res2, 'N', '\0')[0])
+        # Control: the same atom name with an unblocked residue links.
+        self.assertIsNotNone(
+            monlib.match_link(res2, 'C', '\0', res2, 'N', '\0')[0])
+
+    def test_null_ca_alias_falls_back_to_ca_for_cis(self):
+        monlib = make_peptide_monlib()
+        st = make_peptide_structure('AAA', 'AAA')
+        topo = gemmi.prepare_topology(st, monlib, model_index=0)
+        res2 = topo.chain_infos[0].res_infos[1].res
+        self.assertEqual([l.link_id for l in topo.links_to_previous(res2)],
+                         ['CIS'])
+        # Null CA alias on the first residue: CA is still used for omega.
+        st = make_peptide_structure('NCA', 'AAA')
+        topo = gemmi.prepare_topology(st, monlib, model_index=0)
+        res2 = topo.chain_infos[0].res_infos[1].res
+        self.assertEqual([l.link_id for l in topo.links_to_previous(res2)],
+                         ['CIS'])
+
+    def test_null_ca_alias_on_second_residue_falls_back_to_ca(self):
+        monlib = make_peptide_monlib()
+        st = make_peptide_structure('AAA', 'NCA')
+        topo = gemmi.prepare_topology(st, monlib, model_index=0)
+        res2 = topo.chain_infos[0].res_infos[1].res
+        self.assertEqual([l.link_id for l in topo.links_to_previous(res2)],
+                         ['CIS'])
+
+
 if __name__ == '__main__':
     unittest.main()

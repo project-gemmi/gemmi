@@ -251,8 +251,11 @@ static void add_polymer_links(PolymerType polymer_type,
             if (groups_ok) {
               // Deciding CIS/TRANS based on omega angle.
               char alt = a1.altloc_or(a2.altloc_or('*'));
-              const Atom* ca1_atom = ri1.res->find_atom(ca1, alt, El::C);
-              const Atom* ca2_atom = ri2.res->find_atom(ca2, alt, El::C);
+              // A null CA alias (empty name) falls back to the standard "CA".
+              const Atom* ca1_atom = ri1.res->find_atom(
+                  ca1.empty() ? "CA" : ca1, alt, El::C);
+              const Atom* ca2_atom = ri2.res->find_atom(
+                  ca2.empty() ? "CA" : ca2, alt, El::C);
               link.is_cis = is_peptide_bond_cis(ca1_atom, &a1, &a2, ca2_atom, 60.);
               if (n_terminus_group == ChemComp::Group::PPeptide)
                 link.link_id = link.is_cis ? "PCIS" : "PTRANS";

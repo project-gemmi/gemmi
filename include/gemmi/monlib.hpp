@@ -28,7 +28,7 @@ inline bool atom_match_with_alias(const std::string& atom_id, const std::string&
                                   const ChemComp::Aliasing* aliasing) {
   if (aliasing)
     if (const std::string* real_id = aliasing->name_from_alias(atom_id))
-      return *real_id == atom;
+      return !real_id->empty() && *real_id == atom;
   return atom_id == atom;
 }
 
