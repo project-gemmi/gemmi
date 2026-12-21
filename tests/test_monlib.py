@@ -181,6 +181,102 @@ class TestMonLib(unittest.TestCase):
         # RuntimeError: Placing of hydrogen bonded to A/22W 6/N failed:
         # Missing angle restraint HN-N-C.
 
+    def test_linkhunt_mixed_alias_names(self):
+        # AAA names its C atom C8 (alias of C), BBB names its N atom N1
+        # (alias of N). Each contact pairs an aliased name with a literal one.
+        monlib = gemmi.MonLib()
+        monlib.read_monomer_doc(gemmi.cif.read_string(MIXED_ALIAS_MONLIB))
+        st = gemmi.read_pdb_string(MIXED_ALIAS_PDB)
+        res = list(st[0]['A'])
+        expected = set()
+        for r1, a1, r2, a2 in [(res[0], 'C8', res[1], 'N'),
+                               (res[2], 'C', res[3], 'N1')]:
+            link = monlib.match_link(r1, a1, '\0', r2, a2, '\0')[0]
+            self.assertIsNotNone(link)
+            expected.add((frozenset([a1, a2]), link.id))
+        self.assertEqual(len(expected), 2)
+
+        lh = gemmi.LinkHunt()
+        lh.index_chem_links(monlib)
+        found = set()
+        for m in lh.find_possible_links(st, 1.2, 0.0):
+            self.assertIsNotNone(m.chem_link)
+            names = [m.cra1.atom.name, m.cra2.atom.name]
+            found.add((frozenset(names), m.chem_link.id))
+        self.assertEqual(found, expected)
+
+
+MIXED_ALIAS_MONLIB = """
+data_AAA
+_chem_comp.id AAA
+_chem_comp.name "test residue A"
+_chem_comp.group peptide
+_chem_comp.type "L-peptide linking"
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+AAA N N
+AAA CA C
+AAA C8 C
+AAA O O
+loop_
+_chem_comp_alias.comp_id
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+AAA peptide C8 C
+
+data_BBB
+_chem_comp.id BBB
+_chem_comp.name "test residue B"
+_chem_comp.group peptide
+_chem_comp.type "L-peptide linking"
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+BBB N1 N
+BBB CA C
+BBB C O
+BBB O O
+loop_
+_chem_comp_alias.comp_id
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+BBB peptide N1 N
+
+data_link_TEST
+_chem_link.id TEST
+_chem_link.group_comp_1 peptide
+_chem_link.group_comp_2 peptide
+loop_
+_chem_link_bond.link_id
+_chem_link_bond.atom_1_comp_id
+_chem_link_bond.atom_id_1
+_chem_link_bond.atom_2_comp_id
+_chem_link_bond.atom_id_2
+_chem_link_bond.type
+_chem_link_bond.value_dist
+_chem_link_bond.value_dist_esd
+TEST 1 C 2 N SINGLE 1.337 0.011
+"""
+
+def _pdb_atom(serial, name, resname, resseq, x, y, z):
+    return ("ATOM  %5d %-4s %3s A%4d    %8.3f%8.3f%8.3f  1.00  0.00"
+            "          %2s" % (serial, name, resname, resseq, x, y, z,
+                               name[0]))
+
+# AAA C8 (aliased) to AAA N (literal); BBB C (literal) to BBB N1 (aliased)
+MIXED_ALIAS_PDB = "\n".join(
+    ["CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1           1",
+     _pdb_atom(1, 'C8', 'AAA', 1, 0.0, 0.0, 0.0),
+     _pdb_atom(2, 'N', 'AAA', 2, 1.33, 0.0, 0.0),
+     _pdb_atom(3, 'C', 'BBB', 3, 5.0, 0.0, 0.0),
+     _pdb_atom(4, 'N1', 'BBB', 4, 6.33, 0.0, 0.0),
+     "END"]) + "\n"
+
 
 # Hand-written monomer library: peptide residues AAA, BBB (null C alias),
 # NCA (null CA alias) and the TRANS and CIS peptide links.

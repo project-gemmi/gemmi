@@ -86,11 +86,17 @@ struct LinkHunt {
             names2 = &j->second;
         }
       }
-     if (names1 && names2)
-       for (const std::string& n1 : *names1)
-         for (const std::string& n2 : *names2)
-           links.emplace(Restraints::lexicographic_str(n1, n2), &link);
-     else if (names1 || names2) {
+     if (names1 && names2) {
+       // literal names on each side plus their aliases; the literal pair
+       // was already indexed above, so skip it here
+       std::vector<std::string> list1{bond.id1.atom}, list2{bond.id2.atom};
+       list1.insert(list1.end(), names1->begin(), names1->end());
+       list2.insert(list2.end(), names2->begin(), names2->end());
+       for (const std::string& n1 : list1)
+         for (const std::string& n2 : list2)
+           if (n1 != bond.id1.atom || n2 != bond.id2.atom)
+             links.emplace(Restraints::lexicographic_str(n1, n2), &link);
+     } else if (names1 || names2) {
        const std::string& n1 = names1 ? bond.id2.atom : bond.id1.atom;
        for (const std::string& n2 : (names1 ? *names1 : *names2))
          links.emplace(Restraints::lexicographic_str(n1, n2), &link);
