@@ -2,6 +2,7 @@
 
 #include "gemmi/assembly.hpp"
 
+#include <algorithm>          // max, fill
 #include <cmath>              // INFINITY
 #include <memory>             // unique_ptr
 #include "gemmi/modify.hpp"   // transform_pos_and_adp
@@ -48,13 +49,102 @@ struct ChainMap {
   bool uses_segments = false;
   std::string id;
   std::map<std::string, std::string> names;
+  Transform transform;  // the operator that made this copy
+};
+// For a connection between different ASUs (Asu::Different): the position,
+// before expansion, of the symmetry image of partner2 bonded to partner1.
+struct Partner2Image {
+  bool found = false;
+  Position pos;
 };
 struct AssemblyMapping {
   HowToNameCopiedChain how;
   // records subchain name correspondence (new->old), used for updating Entity::subchain
   std::map<std::string, std::string> sub;
   std::vector<ChainMap> chain_maps;
+  // one item per Structure::connections, empty when not needed
+  std::vector<Partner2Image> partner2_images;
 };
+
+std::vector<Partner2Image> find_partner2_images(const Structure& st) {
+  std::vector<Partner2Image> images(st.connections.size());
+  UnitCell cell;
+  if (st.models.empty() || !get_crystallographic_cell(st, cell))
+    return images;
+  for (size_t i = 0; i != st.connections.size(); ++i) {
+    const Connection& conn = st.connections[i];
+    if (conn.asu != Asu::Different)
+      continue;
+    const Atom* a1 = st.models[0].find_atom(conn.partner1);
+    const Atom* a2 = st.models[0].find_atom(conn.partner2);
+    if (a1 && a2) {
+      NearestImage im = cell.find_nearest_image(a1->pos, a2->pos, Asu::Different);
+      images[i].found = true;
+      images[i].pos = Position(transform_from_image(cell, im).apply(a2->pos));
+    }
+  }
+  return images;
+}
+
+// Returns nullptr if the chain is not in this copy.
+Atom* find_atom_copy(Model& model, AtomAddress address, const ChainMap& chain_map) {
+  auto ch = chain_map.names.find(address.chain_name);
+  if (ch == chain_map.names.end())
+    return nullptr;
+  address.chain_name = ch->second;
+  if (chain_map.uses_segments)
+    address.res_id.segment = chain_map.id;
+  return model.find_atom(address);
+}
+
+// A connection to a symmetry image of partner2 is added for each copy of
+// partner1 for which another copy of partner2 is where the bonded image is.
+void copy_connection_between_copies(Model& model, const Connection& conn,
+                                    const Position& image_pos,
+                                    const std::vector<ChainMap>& chain_maps,
+                                    double merge_dist,
+                                    std::vector<Connection>& new_connections) {
+  // atoms merged on special positions are moved by up to merge_dist
+  double max_dist = std::max(0.1, merge_dist);
+  double max_dist_sq = max_dist * max_dist;
+  size_t n = chain_maps.size();
+  std::vector<Atom*> atoms1(n), atoms2(n);
+  for (size_t i = 0; i != n; ++i) {
+    atoms1[i] = find_atom_copy(model, conn.partner1, chain_maps[i]);
+    atoms2[i] = find_atom_copy(model, conn.partner2, chain_maps[i]);
+  }
+  std::vector<std::pair<const Atom*, const Atom*>> added;
+  bool first = true;
+  for (size_t i = 0; i != n; ++i) {
+    if (!atoms1[i])
+      continue;
+    Position expected(chain_maps[i].transform.apply(image_pos));
+    for (size_t j = 0; j != n; ++j) {
+      if (!atoms2[j] || atoms2[j]->pos.dist_sq(expected) > max_dist_sq)
+        continue;
+      // an atom bonded to its own image would be added twice
+      if (in_vector(std::make_pair((const Atom*)atoms2[j], (const Atom*)atoms1[i]), added))
+        break;
+      added.emplace_back(atoms1[i], atoms2[j]);
+      Connection new_conn = conn;
+      for (int k = 0; k < 2; ++k) {
+        AtomAddress& a = k == 0 ? new_conn.partner1 : new_conn.partner2;
+        const ChainMap& chain_map = chain_maps[k == 0 ? i : j];
+        a.chain_name = chain_map.names.at(a.chain_name);
+        if (chain_map.uses_segments)
+          a.res_id.segment = chain_map.id;
+      }
+      // both atoms are now in the model
+      new_conn.asu = Asu::Same;
+      std::fill(std::begin(new_conn.reported_sym), std::end(new_conn.reported_sym), 0);
+      if (!first && !chain_maps[i].id.empty())
+        cat_to(new_conn.name, '.', chain_maps[i].id);
+      first = false;
+      new_connections.push_back(new_conn);
+      break;
+    }
+  }
+}
 
 void update_address(AtomAddress& a, const ChainMap& chain_map) {
   auto it = chain_map.names.find(a.chain_name);
@@ -117,6 +207,7 @@ Model make_assembly_(const Assembly& assembly, const Model& model,
       }
       // chains are not merged here, multiple chains may have the same name
       ChainMap chain_map;
+      chain_map.transform = oper.transform;
       if (counter != 0) {
         chain_map.uses_segments = (how == HowToNameCopiedChain::Dup);
         chain_map.id = std::to_string(counter);
@@ -283,7 +374,8 @@ void finalize_expansion(Structure& st, const AssemblyMapping& mapping,
 
   // connections
   std::vector<Connection> new_connections;
-  for (const Connection& conn : st.connections)
+  for (size_t n_conn = 0; n_conn != st.connections.size(); ++n_conn) {
+    const Connection& conn = st.connections[n_conn];
     if (expanding_ncs || conn.asu == Asu::Same) {
       bool first = true;
       for (const ChainMap& chain_map : mapping.chain_maps) {
@@ -308,10 +400,19 @@ void finalize_expansion(Structure& st, const AssemblyMapping& mapping,
           }
         }
       }
-    } else {
-      // connections other than 1_555 are lost when making assembly
-      // if it's needed - get in touch
+    } else if (mapping.how != HowToNameCopiedChain::Dup &&
+               n_conn < mapping.partner2_images.size() &&
+               mapping.partner2_images[n_conn].found) {
+      // Not with Dup: there the copies differ only in segment, which the
+      // writers ignore when looking up connection atoms (find_connection_atoms),
+      // so the link would be written as an atom bonded to itself.
+      copy_connection_between_copies(st.models[0], conn,
+                                     mapping.partner2_images[n_conn].pos,
+                                     mapping.chain_maps, merge_dist,
+                                     new_connections);
     }
+    // other connections (Asu::Any, without unit cell, or with Dup) are not copied
+  }
   st.connections = std::move(new_connections);
 
   if (mapping.how == HowToNameCopiedChain::Dup)
@@ -399,6 +500,7 @@ void transform_to_assembly(Structure& st, const std::string& assembly_name,
 
   AssemblyMapping mapping;
   mapping.how = how;
+  mapping.partner2_images = find_partner2_images(st);
   AssemblyMapping* mapping_ptr = &mapping;
   for (Model& model : st.models) {
     model = make_assembly_(*assembly, model, how, logging, mapping_ptr);
