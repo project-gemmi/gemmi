@@ -143,6 +143,17 @@ class TestChemComp(unittest.TestCase):
         self.assertEqual(bond.ordinal, 1)
 
 
+class TestChemCompGroup(unittest.TestCase):
+    def test_group_string_round_trip(self):
+        Group = gemmi.ChemComp.Group
+        self.assertEqual(gemmi.ChemComp.group_str(Group.SDnaRna), 'SDNA/RNA')
+        self.assertEqual(gemmi.ChemComp.read_group('SDNA/RNA'),
+                         Group.SDnaRna)
+        for name, value in Group.__members__.items():
+            s = gemmi.ChemComp.group_str(value)
+            self.assertEqual(gemmi.ChemComp.read_group(s), value, name)
+
+
 class TestSmarts(unittest.TestCase):
     def test_smarts_benzene(self):
         cif_text = """
