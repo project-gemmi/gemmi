@@ -448,6 +448,8 @@ struct Ccp4 : public Ccp4Base {
   /// @brief Write CCP4 map and data to file.
   /// @param path Output file path
   /// @note Header must be set (via update_ccp4_header) before writing
+  /// @throws std::runtime_error if the MODE in the header is not 0, 1, 2 or 6;
+  ///         the file is then not opened
   void write_ccp4_map(const std::string& path) const;
 };
 
@@ -627,9 +629,12 @@ void Ccp4<T>::set_extent(const Box<Fractional>& box) {
 template<typename T>
 void Ccp4<T>::write_ccp4_map(const std::string& path) const {
   assert(ccp4_header.size() >= 256);
+  int mode = header_i32(4);
+  if (mode != 0 && mode != 1 && mode != 2 && mode != 6)
+    fail("write_ccp4_map(): cannot write mode ", std::to_string(mode),
+         "; only modes 0, 1, 2 and 6 are supported.");
   fileptr_t f = file_open(path.c_str(), "wb");
   std::fwrite(ccp4_header.data(), 4, ccp4_header.size(), f.get());
-  int mode = header_i32(4);
   if (mode == 0)
     impl::write_data<std::int8_t>(grid.data, f.get());
   else if (mode == 1)
