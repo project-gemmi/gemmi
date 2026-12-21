@@ -601,6 +601,10 @@ with the model masked out. In this example we do the latter.
   >>> masker = gemmi.SolventMasker(gemmi.AtomicRadiiSet.Constant, 1.75)
   >>> masker.set_to_zero(grid, st[0])
   >>>
+  >>> # (set_to_zero() ignores occupancies: partly occupied atoms
+  >>> # are masked like the others; for the density not explained
+  >>> # by the model, use a difference map instead)
+  >>>
   >>> # find the blob
   >>> blobs = gemmi.find_blobs_by_flood_fill(grid, cutoff=0.6, min_volume=5,
   ...                                        min_score=0, min_peak=0)

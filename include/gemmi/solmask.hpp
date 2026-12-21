@@ -228,18 +228,15 @@ void mask_points_using_occupancy(Grid<float>& mask, const Model& model,
       }
     }
 
-    // reduce starting mask
+    // Reduce starting mask. When we reduce the solvent mask by the atom
+    // occupancy each time we hit a grid point, we might end up with a value
+    // below zero (due to overlapping atoms) and need to limit it here.
+    // Points that no atom reaches are not changed.
     for (size_t i = 0; i < m.data.size(); ++i) {
       if (m.data[i] < 0.0)
-        mask.data[i] += m.data[i];
+        mask.data[i] = std::max(mask.data[i] + m.data[i], 0.f);
     }
   }
-
-  // When we reduced the solvent mask by the atom occupancy each time
-  // we hit a grid point, we might end up with a value below zero (due
-  // to overlapping atoms) and need to limit it here.
-  for (float& d : mask.data)
-    d = std::max(d, 0.f);
 }
 
 /// Creates a margin of points around the boundary of a masked region.
@@ -327,7 +324,10 @@ struct SolventMasker {
   AtomicRadiiSet atomic_radii_set;  ///< Which atomic radii library is used
   bool ignore_hydrogen;              ///< If true, hydrogen atoms are skipped
   bool ignore_zero_occupancy_atoms;  ///< If true, atoms with zero occupancy are skipped
-  bool use_atom_occupancy = false;   ///< If true, use atom occupancy for weighted masking
+  /// If true, mask_points() and put_mask_on_grid() on a float grid make a
+  /// non-binary mask: points near atoms are lowered by the occupancy
+  /// (summed over altlocs). Not used by set_to_zero().
+  bool use_atom_occupancy = false;
   double rprobe;                     ///< Probe radius added to atomic radii (in A)
   double rshrink;                    ///< Shrinking radius applied after masking (in A)
   double island_min_volume;          ///< Minimum volume (as fraction) of protein islands to retain
@@ -502,10 +502,12 @@ struct SolventMasker {
 
   /// Sets grid points around atoms to 0, applying symmetry without shrinking.
   /// Used to zero out a float density map in the protein region.
+  /// Points near an atom are set to 0 whatever its occupancy
+  /// (use_atom_occupancy is ignored: it is meant for masks, not maps).
   /// @param grid Float grid to modify in-place
   /// @param model Molecular model
   void set_to_zero(Grid<float>& grid, const Model& model) const {
-    mask_points(grid, model);
+    mask_points<float>(grid, model);
     grid.symmetrize([&](float a, float b) { return b == 0.f ? 0.f : a; });
   }
 

@@ -324,12 +324,15 @@ void add_grid(nb::module_& m) {
     .def_rw("constant_r", &SolventMasker::constant_r)
     .def_rw("ignore_hydrogen", &SolventMasker::ignore_hydrogen)
     .def_rw("ignore_zero_occupancy_atoms", &SolventMasker::ignore_zero_occupancy_atoms)
-    .def_rw("use_atom_occupancy", &SolventMasker::use_atom_occupancy)
+    .def_rw("use_atom_occupancy", &SolventMasker::use_atom_occupancy,
+            "If True, masks are non-binary: points near atoms are lowered by the\n"
+            "occupancy (summed over altlocs). Not used by set_to_zero().")
     .def("set_radii", &SolventMasker::set_radii,
          nb::arg("choice"), nb::arg("constant_r")=0.)
     .def("put_mask_on_int8_grid", &SolventMasker::put_mask_on_grid<int8_t>)
     .def("put_mask_on_float_grid", &SolventMasker::put_mask_on_grid<float>)
-    .def("set_to_zero", &SolventMasker::set_to_zero)
+    .def("set_to_zero", &SolventMasker::set_to_zero, nb::arg("grid"), nb::arg("model"),
+         "Sets map values near atoms to 0, whatever the occupancy.")
     ;
   m.def("interpolate_grid", &interpolate_grid<float>,
         nb::arg("dest"), nb::arg("src"), nb::arg("tr"), nb::arg("order")=1);
