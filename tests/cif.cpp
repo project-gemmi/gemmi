@@ -91,7 +91,7 @@ TEST_CASE("cif::Block::init_loop") {
   CHECK_EQ(block.find_values("_p.v").at(0), "30");
 }
 
-TEST_CASE("DDL2 repeated values preserve the first validation error") {
+TEST_CASE("DDL2 repeated invalid values are each reported") {
   cif::Ddl ddl;
   std::vector<std::string> messages;
   ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
@@ -104,16 +104,20 @@ TEST_CASE("DDL2 repeated values preserve the first validation error") {
       "loop_\n_item_enumeration.value\nA\nB\nsave_\n"));
   CHECK(ddl.validate_cif(cif::read_string("data_x\nloop_\n_a.v\nA A B B")));
   CHECK(messages.empty());
-  // the repeated invalid value is reported once; a value that only has the
-  // size of the previous valid one is checked
-  struct Case { const char* values; const char* first_bad; };
-  for (Case c : {Case{"A A BAD BAD WORSE", "BAD"}, Case{"BAD BAD A", "BAD"}, Case{"A C C", "C"}}) {
+  // every invalid value is reported, repeated ones too, and the allowed values
+  // are listed only with the first one; a value that only has the size of the
+  // previous valid one is checked
+  struct Case { const char* values; std::vector<std::string> bad; };
+  for (const Case& c : {Case{"A A BAD BAD WORSE", {"BAD", "BAD", "WORSE"}},
+                        Case{"BAD BAD A", {"BAD", "BAD"}}, Case{"A C C", {"C", "C"}}}) {
     messages.clear();
     CHECK_FALSE(ddl.validate_cif(cif::read_string(
         std::string("data_x\nloop_\n_a.v\n") + c.values)));
-    REQUIRE(messages.size() == 1);
-    CHECK(messages[0].find(std::string(c.first_bad) + " is not one of the allowed values:") !=
-          std::string::npos);
+    REQUIRE(messages.size() == c.bad.size());
+    for (size_t i = 0; i != messages.size(); ++i)
+      CHECK(messages[i].find(c.bad[i] + (i == 0 ? " is not one of the allowed values:"
+                                                : " is not one of the allowed values (see above)"))
+            != std::string::npos);
   }
 }
 
@@ -160,6 +164,75 @@ TEST_CASE("DDL2 repeated values see changes made by a logger callback") {
   doc.blocks[0].find_values("_a.w")[2] = "BAD";
   CHECK_THROWS_AS(ddl.validate_cif(doc), std::runtime_error);
   CHECK(messages.size() == 1);
+}
+
+TEST_CASE("DDL2 values cached as valid are checked again after a logged message") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "save_a\n_item.name '_a.v'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  auto doc = cif::read_string("data_x\nloop_\n_a.v\nA BAD WORSE\n");
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    // the first value, already found valid, now equals the next value
+    doc.blocks[0].find_values("_a.v")[0] = "WORSE";
+  };
+  CHECK_FALSE(ddl.validate_cif(doc));
+  REQUIRE(messages.size() == 2);
+  CHECK(messages[0].find("_a.v: BAD is not one") != std::string::npos);
+  CHECK(messages[1].find("_a.v: WORSE is not one") != std::string::npos);
+}
+
+TEST_CASE("DDL2 values cached as valid in hashed slots are checked again after a logged message") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "loop_\n_item_type_list.code\n_item_type_list.construct\ncode '[A-Z0-9]+'\n"
+      "save_a\n_item.name '_a.c'\n_item_type.code code\nsave_\n"));
+  // enough distinct valid values to fill (almost surely) every slot of the cache
+  const int n = 3000;
+  std::string text = "data_x\nloop_\n_a.c\n";
+  for (int i = 0; i != n; ++i)
+    text += "A" + std::to_string(i) + "\n";
+  text += "bad\nworse\n";
+  auto doc = cif::read_string(text);
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& msg) {
+    messages.push_back(msg);
+    // the values already found valid now equal the next value
+    cif::Column col = doc.blocks[0].find_values("_a.c");
+    for (int i = 0; i != n; ++i)
+      col[i] = "worse";
+  };
+  CHECK_FALSE(ddl.validate_cif(doc));
+  REQUIRE(messages.size() == 2);
+  CHECK(messages[0].find("_a.c: bad does not match") != std::string::npos);
+  CHECK(messages[1].find("_a.c: worse does not match") != std::string::npos);
+}
+
+TEST_CASE("DDL2 invalid values in text fields are reported in full") {
+  cif::Ddl ddl;
+  ddl.use_mandatory = false;
+  ddl.use_unique_keys = false;
+  ddl.read_ddl(cif::read_string(
+      "data_d\n_dictionary.title test\n_dictionary.version 1\n"
+      "loop_\n_item_type_list.code\n_item_type_list.construct\ncode '[A-Z]+'\n"
+      "save_a\n_item.name '_a.c'\n_item_type.code code\nsave_\n"
+      "save_b\n_item.name '_a.e'\nloop_\n_item_enumeration.value\nA\nB\nsave_\n"));
+  std::vector<std::string> messages;
+  ddl.logger.callback = [&](const std::string& s) { messages.push_back(s); };
+  CHECK_FALSE(ddl.validate_cif(cif::read_string(
+      "data_x\nloop_\n_a.c _a.e\nbad bad\n;x\ny\n;\n;x\ny\n;\n")));
+  REQUIRE(messages.size() == 4);
+  CHECK(messages[1].find("_a.c: ;x\ny\n; does not match the code regex") != std::string::npos);
+  CHECK(messages[2].find("_a.e: bad is not one of the allowed values:\n") != std::string::npos);
+  CHECK(messages[3].find("_a.e: ;x\ny\n; is not one of the allowed values (see above)")
+        != std::string::npos);
 }
 
 TEST_CASE("Intensities::import_f_squared_from_mmcif") {

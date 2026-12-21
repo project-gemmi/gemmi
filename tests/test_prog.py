@@ -73,6 +73,19 @@ class TestProg(unittest.TestCase):
                 output_lines = output_lines[-len(expected_lines):]
         self.assertEqual(expected_lines, output_lines)
 
+    def test_validate_profile_file_without_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = os.path.join(tmp_dir, 'empty.cif')
+            with open(path, 'w') as f:
+                f.write('# no blocks\n')
+            dic = os.path.join(TOP_DIR, 'tests', 'mmcif_pdbx_v50_frag.dic')
+            cif_path = os.path.join(TOP_DIR, 'tests', 'misc.cif')
+            r = subprocess.run([GEMMI_PROGRAM, 'validate', '-d', dic,
+                                '--mandatory=' + path, cif_path],
+                               cwd=TOP_DIR, capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(b'no profiles in', r.stderr)
+
     def test_fprime1(self):
         # example from program.rst
         self.do('''\

@@ -8,6 +8,7 @@
 #include "validate_mon.h"  // for check_monomer_doc
 #include <stdio.h>
 #include <stdexcept>  // for std::runtime_error
+#include <algorithm>  // for max
 
 #ifdef GEMMI_ANALYZE_RULES
 # include "gemmi/cif.hpp"
@@ -22,8 +23,8 @@ namespace cif = gemmi::cif;
 namespace {
 
 enum OptionIndex {
-  Quiet=4, Fast, Stat, Context, Ddl, NoRegex, NoMandatory, NoUniqueKeys,
-  Parents, Depo, Recurse, Monomer, Zscore, Ccd, AuditDate
+  Quiet=4, Fast, Stat, Context, Ddl, MaxPerItem, NoRegex, NoMandatory, Mandatory,
+  NoUniqueKeys, Parents, Depo, Recurse, Monomer, Zscore, Ccd, AuditDate
 };
 const option::Descriptor Usage[] = {
   { NoOp, 0, "", "", Arg::None, "Usage: " EXE_NAME " [options] FILE [...]"
@@ -37,6 +38,9 @@ const option::Descriptor Usage[] = {
   { Recurse, 0, "r", "recursive", Arg::None,
     "  -r, --recursive  \tRecurse directories and process all CIF files." },
   { Ddl, 0, "d", "ddl", Arg::Required, "  -d, --ddl=PATH  \tDDL for validation." },
+  { MaxPerItem, 0, "", "max-per-item", Arg::Int,
+    "  --max-per-item=N  \tShow at most N invalid values of an item"
+    " (default: 10, or all with -v; 0: all)." },
 
   { NoOp, 0, "", "", Arg::None, "\nOptional checks (when using DDL2):" },
   { Context, 0, "c", "context", Arg::None,
@@ -45,14 +49,18 @@ const option::Descriptor Usage[] = {
     "  --no-regex  \tSkip regex checking" },
   { NoMandatory, 0, "", "no-mandatory", Arg::None,
     "  --no-mandatory  \tSkip checking if mandatory tags are present." },
+  { Mandatory, 0, "", "mandatory", Arg::Required,
+    "  --mandatory=P  \tWhat is mandatory: archive (default), deposition"
+    " or the profiles in file P. Can be repeated." },
   { NoUniqueKeys, 0, "", "no-unique", Arg::None,
     "  --no-unique  \tSkip checking if category keys are unique." },
   { Parents, 0, "p", "", Arg::None,
     "  -p  \tCheck if parent items are present." },
-  // instead of _item_type.code, _pdbx_item_enumeration.value, and _item_range
-  // use _pdbx-prefixed equivalents (_pdbx_item_type.code, etc).
-  { Depo, 0, "", "depo", Arg::None,
-    "  --depo  \tDeposition checks (_pdbx_item_range not _item_range, etc)." },
+  { Depo, 0, "", "deposition-values", Arg::None,
+    "  --deposition-values  \tCheck values against _pdbx_item_type.code,"
+    " _pdbx_item_range and _pdbx_item_enumeration where an item has them"
+    " (instead of the standard _item_type.code, _item_range and"
+    " _item_enumeration)." },
 
   { NoOp, 0, "", "", Arg::None, "\nValidation specific to CCP4 monomer files:" },
   { Monomer, 0, "m", "monomer", Arg::None,
@@ -63,6 +71,8 @@ const option::Descriptor Usage[] = {
     "  --ccd=PATH  \tCCD file for comparison." },
   { AuditDate, 0, "", "audit-on", Arg::Required,
     "  --audit-on=DATE  \tCheck only if CCD component was remediated on DATE." },
+  // old name of --deposition-values, kept so that existing scripts work
+  { Depo, 0, "", "depo", Arg::None, nullptr },
   { 0, 0, 0, 0, 0, 0 }
 };
 
@@ -253,12 +263,37 @@ int GEMMI_MAIN(int argc, char **argv) {
   dict.use_deposition_checks = p.options[Depo];
   dict.use_mandatory = !p.options[NoMandatory];
   dict.use_unique_keys = !p.options[NoUniqueKeys];
+  if (p.options[MaxPerItem])
+    dict.max_per_item = std::max(0, std::atoi(p.options[MaxPerItem].arg));
+  else if (p.options[Verbose])
+    dict.max_per_item = 0;
   if (p.options[Ddl]) {
     try {
       for (option::Option* ddl = p.options[Ddl]; ddl; ddl = ddl->next())
         dict.read_ddl(gemmi::read_cif_gz(ddl->arg));
     } catch (std::runtime_error& e) {
       fprintf(stderr, "Error when reading dictionary: %s\n", e.what());
+      return EXIT_FAILURE;
+    }
+  }
+  if (p.options[Mandatory]) {
+    dict.mandatory_profiles.clear();
+    try {
+      for (option::Option* opt = p.options[Mandatory]; opt; opt = opt->next()) {
+        std::string arg = opt->arg;
+        if (arg == "archive" || arg == "deposition") {
+          dict.mandatory_profiles.push_back(arg);
+        } else {
+          std::vector<std::string> names =
+              dict.read_mandatory_profiles(gemmi::read_cif_gz(opt->arg));
+          if (names.empty())
+            throw std::runtime_error("no profiles in " + arg);
+          for (std::string& name : names)
+            dict.mandatory_profiles.push_back(name);
+        }
+      }
+    } catch (std::runtime_error& e) {
+      fprintf(stderr, "Error when reading mandatory profiles: %s\n", e.what());
       return EXIT_FAILURE;
     }
   }
