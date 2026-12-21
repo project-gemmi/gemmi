@@ -973,7 +973,7 @@ inline ChemComp make_chemcomp_from_block(const cif::Block& block_) {
       cc.aliases.emplace_back();
       cc.aliases.back().group = group;
     }
-    if (row.has2(1) && row.has2(2)) {
+    if (row.has(1) && row.has2(2)) {
       std::string a1 = row.str(1);
       std::string a2 = row.str(2);
       if (a1 != a2)

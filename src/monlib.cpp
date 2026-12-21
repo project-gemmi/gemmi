@@ -272,7 +272,7 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
       if (mod.new_id.empty())
         fail("New atom id is not given");
       const std::string& new_id = real(mod.new_id);
-      if (!chemcomp.has_atom(new_id))
+      if (!new_id.empty() && !chemcomp.has_atom(new_id))
         chemcomp.atoms.push_back({new_id, "", mod.el,
                                   std::isnan(mod.charge) ? mod.charge : 0,
                                   mod.chem_type, "", Position()});
@@ -329,11 +329,15 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
     switch (mod.id1.comp) {
       case 'a':
         if (it == chemcomp.rt.bonds.end()) {
-          chemcomp.rt.bonds.push_back(mod);
-          Restraints::Bond& b = chemcomp.rt.bonds.back();
-          // id1.comp was temporarily set to 'a', set it back to 1
-          b.id1 = {1, real(mod.id1.atom)};
-          b.id2.atom = real(mod.id2.atom);
+          const std::string& r1 = real(mod.id1.atom);
+          const std::string& r2 = real(mod.id2.atom);
+          if (!r1.empty() && !r2.empty()) {
+            chemcomp.rt.bonds.push_back(mod);
+            Restraints::Bond& b = chemcomp.rt.bonds.back();
+            // id1.comp was temporarily set to 'a', set it back to 1
+            b.id1 = {1, r1};
+            b.id2.atom = r2;
+          }
         }
         break;
       case 'd':
@@ -365,11 +369,16 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
     switch (mod.id1.comp) {
       case 'a':
         if (it == chemcomp.rt.angles.end()) {
-          chemcomp.rt.angles.push_back(mod);
-          Restraints::Angle& a = chemcomp.rt.angles.back();
-          a.id1 = {1, real(mod.id1.atom)};
-          a.id2.atom = real(mod.id2.atom);
-          a.id3.atom = real(mod.id3.atom);
+          const std::string& r1 = real(mod.id1.atom);
+          const std::string& r2 = real(mod.id2.atom);
+          const std::string& r3 = real(mod.id3.atom);
+          if (!r1.empty() && !r2.empty() && !r3.empty()) {
+            chemcomp.rt.angles.push_back(mod);
+            Restraints::Angle& a = chemcomp.rt.angles.back();
+            a.id1 = {1, r1};
+            a.id2.atom = r2;
+            a.id3.atom = r3;
+          }
         }
         break;
       case 'd':
@@ -394,12 +403,18 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
     switch (mod.id1.comp) {
       case 'a':
         if (it == chemcomp.rt.torsions.end()) {
-          chemcomp.rt.torsions.push_back(mod);
-          Restraints::Torsion& t = chemcomp.rt.torsions.back();
-          t.id1 = {1, real(mod.id1.atom)};
-          t.id2.atom = real(mod.id2.atom);
-          t.id3.atom = real(mod.id3.atom);
-          t.id4.atom = real(mod.id4.atom);
+          const std::string& r1 = real(mod.id1.atom);
+          const std::string& r2 = real(mod.id2.atom);
+          const std::string& r3 = real(mod.id3.atom);
+          const std::string& r4 = real(mod.id4.atom);
+          if (!r1.empty() && !r2.empty() && !r3.empty() && !r4.empty()) {
+            chemcomp.rt.torsions.push_back(mod);
+            Restraints::Torsion& t = chemcomp.rt.torsions.back();
+            t.id1 = {1, r1};
+            t.id2.atom = r2;
+            t.id3.atom = r3;
+            t.id4.atom = r4;
+          }
         }
         break;
       case 'd':
@@ -428,12 +443,18 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
     switch (mod.id1.comp) {
       case 'a':
         if (it == chemcomp.rt.chirs.end()) {
-          chemcomp.rt.chirs.push_back(mod);
-          Restraints::Chirality& c = chemcomp.rt.chirs.back();
-          c.id_ctr.atom = real(mod.id_ctr.atom);
-          c.id1 = {1, real(mod.id1.atom)};
-          c.id2.atom = real(mod.id2.atom);
-          c.id3.atom = real(mod.id3.atom);
+          const std::string& rc = real(mod.id_ctr.atom);
+          const std::string& r1 = real(mod.id1.atom);
+          const std::string& r2 = real(mod.id2.atom);
+          const std::string& r3 = real(mod.id3.atom);
+          if (!rc.empty() && !r1.empty() && !r2.empty() && !r3.empty()) {
+            chemcomp.rt.chirs.push_back(mod);
+            Restraints::Chirality& c = chemcomp.rt.chirs.back();
+            c.id_ctr.atom = rc;
+            c.id1 = {1, r1};
+            c.id2.atom = r2;
+            c.id3.atom = r3;
+          }
         }
         break;
       case 'd':
@@ -452,6 +473,8 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
     for (const Restraints::AtomId& atom_id : mod.ids) {
       const std::string& real_id = real(atom_id.atom);
       if (atom_id.comp == 'a') {
+        if (real_id.empty())
+          continue;
         Restraints::Plane& plane = chemcomp.rt.get_or_add_plane(mod.label);
         if (plane.esd == 0.0 && !std::isnan(mod.esd))
           plane.esd = mod.esd;

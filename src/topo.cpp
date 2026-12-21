@@ -234,7 +234,7 @@ static void add_polymer_links(PolymerType polymer_type,
         groups_ok = false;
     }
     for (const Atom& a1 : ri1.res->atoms)
-      if (a1.name == c && a1.element == El::C) {
+      if (!c.empty() && !n.empty() && a1.name == c && a1.element == El::C) {
         for (const Atom& a2 : ri2.res->atoms)
           if (a2.name == n && a2.element == El::N &&
               (a2.altloc == a1.altloc || a2.altloc == '\0' || a1.altloc == '\0') &&
@@ -301,7 +301,7 @@ static void add_polymer_links(PolymerType polymer_type,
         groups_ok = false;
     }
     for (const Atom& a1 : ri1.res->atoms)
-      if (a1.name == o3p && a1.element == El::O) {
+      if (!o3p.empty() && !p.empty() && a1.name == o3p && a1.element == El::O) {
         for (const Atom& a2 : ri2.res->atoms)
           if (a2.name == p && a2.element == El::P &&
               (a2.altloc == a1.altloc || a2.altloc == '\0' || a1.altloc == '\0') &&
