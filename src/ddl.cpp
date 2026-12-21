@@ -273,7 +273,8 @@ void Ddl::check_audit_conform(const cif::Document& doc) const {
   }
 }
 
-void Ddl::check_mandatory_items(const cif::Block& b) const {
+bool Ddl::check_mandatory_items(const cif::Block& b) const {
+  bool ok = true;
   // make a list of items in each category in the block
   std::map<std::string, std::vector<std::string>> categories;
   auto add_category = [&](const std::string& tag) {
@@ -313,9 +314,10 @@ void Ddl::check_mandatory_items(const cif::Block& b) const {
         // mandatory_code can be one of: yes, not, implicit, implicit-ordinal
         char mc0 = row.str(1)[0];
         if (mc0 == 'y' && iequal(row.str(0), i->first) &&
-            !gemmi::in_vector(i->first.substr(n), cat.second))
+            !gemmi::in_vector(i->first.substr(n), cat.second)) {
           warn(b, "missing mandatory tag: ", i->first);
-        else if (mc0 == 'i')
+          ok = false;
+        } else if (mc0 == 'i')
           implicit_items.push_back(gemmi::to_lower(row.str(0)));
       }
     }
@@ -326,10 +328,13 @@ void Ddl::check_mandatory_items(const cif::Block& b) const {
         logger.level<3>("inconsistent dictionary: wrong _category_key for ", cat_name);
       if (!gemmi::in_vector(key.substr(n), cat.second) &&
           // check if the key item is implicit (a feature is used in mmcif_ddl.dic)
-          !in_vector(key, implicit_items))
+          !in_vector(key, implicit_items)) {
         warn(b, "missing category key: ", key);
+        ok = false;
+      }
     }
   }
+  return ok;
 }
 
 void Ddl::check_unique_keys_in_loop(const cif::Loop& loop, const Block& block) const {
@@ -646,8 +651,8 @@ bool Ddl::validate_block(const cif::Block& b, const std::string& source) const {
   }
 
   if (major_version == 2) {
-    if (use_mandatory)
-      check_mandatory_items(b);
+    if (use_mandatory && !check_mandatory_items(b))
+      ok = false;
     if (use_unique_keys) {
       for (const cif::Item& item : b.items)
         if (item.type == cif::ItemType::Loop)

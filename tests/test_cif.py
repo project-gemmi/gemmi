@@ -411,12 +411,16 @@ class TestDictionary(unittest.TestCase):
         ddl = cif.Ddl(logger=(lambda msg: msg_list.append(msg), 6))
         ddl.read_ddl(cif.read(full_path('mmcif_pdbx_v50_frag.dic')))
         self.assertEqual(msg_list, [])
-        ddl.validate_cif(doc)
+        self.assertFalse(ddl.validate_cif(doc))
         self.assertEqual(msg_list,
                          ['[dummy_block] unknown tag _custom_tag',
                           '[dummy_block] unknown tag _another_one',
                           '[dummy_block] missing mandatory tag: _atom_site.id',
                           '[dummy_block] missing category key: _atom_site.id'])
+        # without the mandatory-item check, unknown tags alone don't fail
+        ddl_nm = cif.Ddl(logger=(None, 0), use_mandatory=False)
+        ddl_nm.read_ddl(cif.read(full_path('mmcif_pdbx_v50_frag.dic')))
+        self.assertTrue(ddl_nm.validate_cif(doc))
 
         # try out set_logger()
         counter = 0
