@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 
 import os
+import shutil
+import tempfile
 import unittest
 import gemmi
 
@@ -13,6 +15,22 @@ class TestMonLib(unittest.TestCase):
         monlib = gemmi.read_monomer_lib(path, [])
         self.assertEqual(monlib.path('ALA'), path + "a/ALA.cif")
         self.assertEqual(monlib.path('CON'), path + "c/CON_CON.cif")
+
+    def test_monomer_name_with_slash(self):
+        # residue names come from coordinate files and must not be used
+        # to read files outside the monomer library
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lib_dir = os.path.join(tmp_dir, 'lib')
+            os.makedirs(os.path.join(lib_dir, 'list'))
+            shutil.copy(full_path('ener_lib.cif'), lib_dir)
+            shutil.copy(full_path('list/mon_lib_list.cif'),
+                        os.path.join(lib_dir, 'list'))
+            shutil.copy(full_path('HEM.cif'), tmp_dir)
+            monlib = gemmi.MonLib()
+            self.assertTrue(monlib.read_monomer_lib(lib_dir, []))
+            with self.assertRaises(RuntimeError):
+                monlib.path('../HEM')
+            self.assertFalse(monlib.read_monomer_lib(lib_dir, ['../HEM']))
 
     @unittest.skipIf(os.getenv('CLIBD_MON') is None, "$CLIBD_MON not defined.")
     def test_read_monomer_lib(self):
