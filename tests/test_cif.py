@@ -1,10 +1,12 @@
 #!/usr/bin/env python
 
 import gc
+import gzip
 import os
 import pickle
 import unittest
 from gemmi import cif
+from common import get_path_for_tempfile
 
 class TestDoc(unittest.TestCase):
     def test_slicing_and_pickling(self):
@@ -250,6 +252,29 @@ class TestBlock(unittest.TestCase):
         self.assertEqual(nums(), ['1', '3', '5'])
         del tab[:-1]
         self.assertEqual(nums(), ['5'])
+
+    def test_reading_small_gzipped_files(self):
+        # for small files the size is taken from the gzip trailer (ISIZE)
+        content = gzip.compress(b'data_x _a.b 1\n')
+        path = get_path_for_tempfile(suffix='.cif.gz')
+        try:
+            # corrupted file: ISIZE changed to 0
+            with open(path, 'wb') as f:
+                f.write(content[:-4] + bytes(4))
+            with self.assertRaises(RuntimeError):
+                cif.read(path)
+            # corrupted CRC (the error comes after all data was read)
+            with open(path, 'wb') as f:
+                f.write(content[:-8] + bytes(4) + content[-4:])
+            with self.assertRaises(RuntimeError):
+                cif.read(path)
+            # two gzip members, the last one empty (ISIZE of the file is 0)
+            with open(path, 'wb') as f:
+                f.write(content + gzip.compress(b''))
+            block = cif.read(path).sole_block()
+            self.assertEqual(block.find_value('_a.b'), '1')
+        finally:
+            os.remove(path)
 
     def test_reading_gzipped_file(self):
         path = os.path.join(os.path.dirname(__file__), '1pfe.cif.gz')

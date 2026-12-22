@@ -94,7 +94,8 @@ public:
   /// @brief Load gzipped or plain file contents into memory.
   /// @param limit maximum decompressed size (0 = unlimited)
   /// @return CharArray with file contents
-  /// @throws std::runtime_error if decompression fails or size limit exceeded
+  /// @throws std::runtime_error if decompression fails (e.g. corrupted data,
+  ///         wrong CRC or size in the gzip trailer) or size limit exceeded
   CharArray uncompress_into_buffer(size_t limit=0);
 
   /// Create a stream reader for this file.
