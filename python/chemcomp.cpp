@@ -191,12 +191,12 @@ void add_chemcomp(nb::module_& m) {
       .value("Dna",        ChemComp::Group::Dna)
       .value("Rna",        ChemComp::Group::Rna)
       .value("DnaRna",     ChemComp::Group::DnaRna)
-      .value("SDnaRna",    ChemComp::Group::SDnaRna)
       .value("Pyranose",   ChemComp::Group::Pyranose)
       .value("Ketopyranose", ChemComp::Group::Ketopyranose)
       .value("Furanose",   ChemComp::Group::Furanose)
       .value("NonPolymer", ChemComp::Group::NonPolymer)
-      .value("Null",       ChemComp::Group::Null);
+      .value("Null",       ChemComp::Group::Null)
+      .value("SDnaRna",    ChemComp::Group::SDnaRna);
   nb::enum_<PrepareOverride>(m, "PrepareOverride")
       .value("Auto", PrepareOverride::Auto)
       .value("Disable", PrepareOverride::Disable)

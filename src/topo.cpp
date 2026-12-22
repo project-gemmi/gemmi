@@ -204,7 +204,8 @@ static void add_polymer_links(PolymerType polymer_type,
     std::string ca2 = "CA";
     if (const ChemComp* cc1 = ri1.orig_chemcomp) {
       for (const ChemComp::Aliasing& aliasing : cc1->aliases)
-        if (ChemComp::is_peptide_group(aliasing.group)) {
+        if (ChemComp::is_peptide_group(aliasing.group) &&
+            !cc1->is_alternative_aliasing(aliasing)) {
           link.aliasing1 = &aliasing;
           if (const std::string* ptr = aliasing.name_from_alias(c))
             c = *ptr;
@@ -219,7 +220,8 @@ static void add_polymer_links(PolymerType polymer_type,
                                                          : ChemComp::Group::Null;
     if (const ChemComp* cc2 = ri2.orig_chemcomp) {
       for (const ChemComp::Aliasing& aliasing : cc2->aliases)
-        if (ChemComp::is_peptide_group(aliasing.group)) {
+        if (ChemComp::is_peptide_group(aliasing.group) &&
+            !cc2->is_alternative_aliasing(aliasing)) {
           link.aliasing2 = &aliasing;
           if (!ChemComp::is_peptide_group(cc2->group) ||
               aliasing.group != ChemComp::Group::Peptide)
@@ -249,8 +251,11 @@ static void add_polymer_links(PolymerType polymer_type,
             if (groups_ok) {
               // Deciding CIS/TRANS based on omega angle.
               char alt = a1.altloc_or(a2.altloc_or('*'));
-              const Atom* ca1_atom = ri1.res->find_atom(ca1, alt, El::C);
-              const Atom* ca2_atom = ri2.res->find_atom(ca2, alt, El::C);
+              // A null CA alias (empty name) falls back to the standard "CA".
+              const Atom* ca1_atom = ri1.res->find_atom(
+                  ca1.empty() ? "CA" : ca1, alt, El::C);
+              const Atom* ca2_atom = ri2.res->find_atom(
+                  ca2.empty() ? "CA" : ca2, alt, El::C);
               link.is_cis = is_peptide_bond_cis(ca1_atom, &a1, &a2, ca2_atom, 60.);
               if (n_terminus_group == ChemComp::Group::PPeptide)
                 link.link_id = link.is_cis ? "PCIS" : "PTRANS";
@@ -286,12 +291,16 @@ static void add_polymer_links(PolymerType polymer_type,
     ChemComp::Group p_group = ri2.orig_chemcomp ? ri2.orig_chemcomp->group
                                                 : ChemComp::Group::Null;
     if (const ChemComp* cc2 = ri2.orig_chemcomp) {
+      // The first nucleotide alias group, as for O3' above, but on the P side
+      // an SDNA/RNA alias group takes precedence (it selects the sp link).
       for (const ChemComp::Aliasing& aliasing : cc2->aliases)
         if (ChemComp::is_nucleotide_group(aliasing.group)) {
-          link.aliasing2 = &aliasing;
-          if (cc2->group != ChemComp::Group::SDnaRna)
-            p_group = aliasing.group;
-          if (p_group == ChemComp::Group::SDnaRna)
+          if (!link.aliasing2 || aliasing.group == ChemComp::Group::SDnaRna) {
+            link.aliasing2 = &aliasing;
+            if (cc2->group != ChemComp::Group::SDnaRna)
+              p_group = aliasing.group;
+          }
+          if (aliasing.group == ChemComp::Group::SDnaRna)
             break;
         }
       if (link.aliasing2)
@@ -542,12 +551,23 @@ void Topo::initialize_refmac_topology(Structure& st, Model& model0,
           for (Topo::ResInfo& res_info : chain_info.res_infos)
             if (*res_info.res == modres.res_id) {
               const ChemComp::Aliasing* aliasing = nullptr;
-              if (res_info.orig_chemcomp && mod_side.group != ChemComp::Group::Null)
-                for (const ChemComp::Aliasing& al : res_info.orig_chemcomp->aliases)
-                  if (mod_side.matches_group(al.group)) {
+              if (res_info.orig_chemcomp &&
+                  mod_side.group != ChemComp::Group::Null) {
+                const ChemComp& cc = *res_info.orig_chemcomp;
+                for (const ChemComp::Aliasing& al : cc.aliases)
+                  if (!cc.is_alternative_aliasing(al) &&
+                      mod_side.matches_group(al.group)) {
                     aliasing = &al;
                     break;
                   }
+                if (!aliasing && !mod_side.matches_group(cc.group))
+                  for (const ChemComp::Aliasing& al : cc.aliases)
+                    if (cc.is_alternative_aliasing(al) &&
+                        mod_side.matches_group(al.group)) {
+                      aliasing = &al;
+                      break;
+                    }
+              }
               res_info.add_mod(modres.mod_id, aliasing, '\0');
             }
         }

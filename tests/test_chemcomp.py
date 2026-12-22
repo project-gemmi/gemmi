@@ -143,6 +143,17 @@ class TestChemComp(unittest.TestCase):
         self.assertEqual(bond.ordinal, 1)
 
 
+class TestChemCompGroup(unittest.TestCase):
+    def test_group_string_round_trip(self):
+        Group = gemmi.ChemComp.Group
+        self.assertEqual(gemmi.ChemComp.group_str(Group.SDnaRna), 'SDNA/RNA')
+        self.assertEqual(gemmi.ChemComp.read_group('SDNA/RNA'),
+                         Group.SDnaRna)
+        for name, value in Group.__members__.items():
+            s = gemmi.ChemComp.group_str(value)
+            self.assertEqual(gemmi.ChemComp.read_group(s), value, name)
+
+
 class TestSmarts(unittest.TestCase):
     def test_smarts_benzene(self):
         cif_text = """
@@ -267,6 +278,20 @@ C6 H6 sing
         self.assertEqual(len(rings[0].atoms), 6)
         self.assertTrue(rings[0].is_aromatic)
         self.assertTrue(rings[0].is_aromatic_permissive)
+
+
+class TestChemCompGroupValues(unittest.TestCase):
+    # The integer values are serialized (e.g. in pickled data), so the
+    # members that already existed must keep their values.
+    def test_group_integer_values_are_stable(self):
+        Group = gemmi.ChemComp.Group
+        expected = {
+            'Peptide': 0, 'PPeptide': 1, 'MPeptide': 2, 'Dna': 3,
+            'Rna': 4, 'DnaRna': 5, 'Pyranose': 6, 'Ketopyranose': 7,
+            'Furanose': 8, 'NonPolymer': 9, 'Null': 10, 'SDnaRna': 11,
+        }
+        for name, value in expected.items():
+            self.assertEqual(getattr(Group, name).value, value, name)
 
 
 if __name__ == '__main__':

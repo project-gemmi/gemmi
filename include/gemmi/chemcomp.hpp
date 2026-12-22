@@ -503,12 +503,12 @@ struct ChemComp {
     Dna,          ///< DNA nucleotide
     Rna,          ///< RNA nucleotide
     DnaRna,       ///< DNA/RNA mixed nucleotide
-    SDnaRna,      ///< Phosphorothioate DNA/RNA nucleotide
     Pyranose,     ///< Pyranose sugar ring
     Ketopyranose, ///< Ketopyranose sugar ring
     Furanose,     ///< Furanose sugar ring
     NonPolymer,   ///< Non-polymer ligand
-    Null          ///< Unset or unknown group
+    Null,         ///< Unset or unknown group
+    SDnaRna       ///< Phosphorothioate DNA/RNA nucleotide
   };
 
   /// Atom in a chemical component.
@@ -693,6 +693,18 @@ struct ChemComp {
   /// @return True if group is Peptide, PPeptide, or MPeptide.
   static bool is_peptide_group(Group g) {
     return g == Group::Peptide || g == Group::PPeptide || g == Group::MPeptide;
+  }
+
+  /// @brief Check if aliasing describes an alternative peptide linkage.
+  /// On a peptide-group monomer, an aliasing of another peptide group
+  /// (other than the generic Peptide) describes a different backbone,
+  /// e.g. the side chain of an N-substituted lysine as an M-peptide.
+  /// Such aliasing is not used for the main polymer link.
+  /// @param a Aliasing of this monomer.
+  /// @return True if a is an alternative peptide linkage of this monomer.
+  bool is_alternative_aliasing(const Aliasing& a) const {
+    return is_peptide_group(group) && is_peptide_group(a.group) &&
+           a.group != group && a.group != Group::Peptide;
   }
 
   /// @brief Check if group is a nucleic acid variant.
