@@ -1521,6 +1521,14 @@ public:
     }
 
     /**
+     * Returns the number of unread bytes in the input data.
+     */
+    std::size_t remaining() const noexcept
+    {
+        return m_offset <= m_size ? m_size - m_offset : 0;
+    }
+
+    /**
      * Returns the current offset in the input data.
      */
     std::size_t offset() const noexcept
@@ -1544,7 +1552,7 @@ protected:
     auto serialize(Item && item)
     {
         // Verify that the vector is large enough to contain the item.
-        if (m_size < (sizeof(item) + m_offset)) {
+        if (sizeof(item) > remaining()) {
 #ifndef ZPP_SERIALIZER_FREESTANDING
             throw out_of_range("Input vector was not large enough to "
                                "contain the requested item");
@@ -1573,7 +1581,7 @@ protected:
     auto serialize(void * data, std::size_t size)
     {
         // Verify that the vector is large enough to contain the data.
-        if (m_size < (size + m_offset)) {
+        if (size > remaining()) {
 #ifndef ZPP_SERIALIZER_FREESTANDING
             throw out_of_range("Input vector was not large enough to "
                                "contain the requested item");
@@ -1874,6 +1882,27 @@ private:
 };     // registry
 #endif // ZPP_SERIALIZER_FREESTANDING
 
+namespace detail
+{
+template <typename Archive>
+auto serialized_bytes_fit(const Archive & archive,
+                          std::size_t count,
+                          std::size_t item_size,
+                          int) noexcept -> decltype(archive.remaining(), bool())
+{
+    return item_size == 0 || count <= archive.remaining() / item_size;
+}
+
+template <typename Archive>
+bool serialized_bytes_fit(const Archive &,
+                          std::size_t,
+                          std::size_t,
+                          long) noexcept
+{
+    return true;
+}
+} // namespace detail
+
 /**
  * Serialize resizable containers, operates on loading (input) archives.
  */
@@ -1910,15 +1939,33 @@ auto serialize(Archive & archive, Container & container)
     }
 #endif
 
-    // Resize the container to match the size.
-    container.resize(size);
+    // Not in upstream zpp::serializer (added in gemmi): the size comes from
+    // the input. An item of a non-empty class type takes at least one byte
+    // of the input, so a larger size is rejected at once. And the container
+    // grows as the items are read, instead of being resized to that size up
+    // front: with nested containers (e.g. nested save frames in cif::Block)
+    // each level could otherwise allocate items for all the remaining input.
+    if (!detail::serialized_bytes_fit(
+            archive,
+            static_cast<std::size_t>(size),
+            std::is_empty<typename Container::value_type>::value ? 0 : 1,
+            0)) {
+#ifndef ZPP_SERIALIZER_FREESTANDING
+        throw out_of_range("Container payload exceeds the input data.");
+#else
+        return freestanding::error{error::out_of_range};
+#endif
+    }
+
+    container.clear();
 
     // Serialize all the items.
-    for (auto & item : container) {
+    for (SizeType i = 0; i < size; ++i) {
+        container.resize(container.size() + 1);
 #ifndef ZPP_SERIALIZER_FREESTANDING
-        archive(item);
+        archive(container.back());
 #else
-        if (auto result = archive(item); !result) {
+        if (auto result = archive(container.back()); !result) {
             return result;
         }
 #endif
@@ -2085,6 +2132,18 @@ auto serialize(Archive & archive, Container & container)
         return result;
     }
 #endif
+
+    if (!detail::serialized_bytes_fit(
+            archive,
+            static_cast<std::size_t>(size),
+            sizeof(typename Container::value_type),
+            0)) {
+#ifndef ZPP_SERIALIZER_FREESTANDING
+        throw out_of_range("Container payload exceeds the input data.");
+#else
+        return freestanding::error{error::out_of_range};
+#endif
+    }
 
     // Resize the container to match the size.
     container.resize(size);

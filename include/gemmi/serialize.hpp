@@ -7,6 +7,7 @@
 #ifndef GEMMI_SERIALIZE_HPP_
 #define GEMMI_SERIALIZE_HPP_
 
+#include <type_traits>  // for underlying_type
 #include "model.hpp"
 #include "cifdoc.hpp"
 
@@ -30,6 +31,25 @@ template <typename Archive> \
 void serialize(Archive& archive, const Struct& o) \
  { archive(static_cast<const Parent&>(o), __VA_ARGS__); }
 
+/// @brief Like SERIALIZE, but after loading calls check_loaded(o).
+/// @details Used for structs with enums that are read as raw bytes:
+/// when unpickling, the values come from the input and some are used
+/// as array indices, so they must be checked.
+#define SERIALIZE_C(Struct, ...) \
+template <typename Archive> \
+void serialize(Archive& archive, Struct& o) { archive(__VA_ARGS__); check_loaded(o); } \
+template <typename Archive> \
+void serialize(Archive& archive, const Struct& o) { archive(__VA_ARGS__); }
+
+/// @brief Like SERIALIZE_P, but after loading calls check_loaded(o).
+#define SERIALIZE_P_C(Struct, Parent, ...) \
+template <typename Archive> \
+void serialize(Archive& archive, Struct& o) \
+ { archive(static_cast<Parent&>(o), __VA_ARGS__); check_loaded(o); } \
+template <typename Archive> \
+void serialize(Archive& archive, const Struct& o) \
+ { archive(static_cast<const Parent&>(o), __VA_ARGS__); }
+
 /// @brief Macro to generate serialize functions for a template struct with one parameter.
 /// @details Generates both mutable and const serialize specializations for a template class.
 /// Usage: SERIALIZE_T1(MyTemplate, typename, member1, member2, ...)
@@ -41,11 +61,47 @@ void serialize(Archive& archive, const Struct<T>& o) { archive(__VA_ARGS__); }
 
 namespace gemmi {
 
+/// @brief Throw if an enum value read from the input is out of range.
+/// @throws std::runtime_error if value is not between first and last.
+template <typename E>
+void check_enum_range(E value, E first, E last) {
+  using U = typename std::underlying_type<E>::type;
+  if (static_cast<U>(value) < static_cast<U>(first) ||
+      static_cast<U>(value) > static_cast<U>(last))
+    fail("serialize: invalid enum value in the input");
+}
+
+inline void check_loaded(const Entity& o) {
+  check_enum_range(o.entity_type, EntityType::Unknown, EntityType::Water);
+  check_enum_range(o.polymer_type, PolymerType::Unknown, PolymerType::Other);
+}
+inline void check_loaded(const Connection& o) {
+  check_enum_range(o.type, Connection::Covale, Connection::Unknown);
+  check_enum_range(o.asu, Asu::Same, Asu::Any);
+}
+inline void check_loaded(const Atom& o) {
+  check_enum_range(o.calc_flag, CalcFlag::NotSet, CalcFlag::Dummy);
+}
+inline void check_loaded(const Residue& o) {
+  check_enum_range(o.entity_type, EntityType::Unknown, EntityType::Water);
+  check_enum_range(o.ss_from_file, ResidueSs::Coil, ResidueSs::Strand);
+  check_enum_range(o.strand_sense_from_file, ResidueStrandSense::Antiparallel,
+                   ResidueStrandSense::First);
+}
+
 SERIALIZE_T1(OptionalInt, int, o.value)
 
+/// @brief Serialize an Element (stored as one byte).
+/// @details When loading, a value not below El::END is rejected with
+/// std::runtime_error, because it is used as an index into tables.
 //SERIALIZE(Element, o.elem) is ambiguous because of El->Element conversion
 template <typename Archive>
-void serialize(Archive& archive, Element& o) { archive((unsigned char&)o.elem); }
+void serialize(Archive& archive, Element& o) {
+  archive((unsigned char&)o.elem);
+  // when loading, the value comes from the input; it is used as an index
+  if (o.elem >= El::END)
+    fail("serialize: invalid element");
+}
 template <typename Archive>
 void serialize(Archive& archive, const Element& o) { archive((unsigned char)o.elem); }
 
@@ -108,7 +164,7 @@ SERIALIZE_P(RefinementInfo, BasicRefinementInfo, o.id,
 
 SERIALIZE(RefinementInfo::Restr, o.name, o.count, o.weight, o.function, o.dev_ideal)
 
-SERIALIZE(Entity, o.name, o.description, o.src_method, o.subchains,
+SERIALIZE_C(Entity, o.name, o.description, o.src_method, o.subchains,
           o.entity_type, o.polymer_type, o.reflects_microhetero, o.dbrefs,
           o.sifts_unp_acc, o.full_sequence)
 
@@ -118,7 +174,7 @@ SERIALIZE(Entity::DbRef, o.db_name, o.accession_code, o.id_code,
 
 SERIALIZE(SiftsUnpResidue, o.res, o.acc_index, o.num)
 
-SERIALIZE(Connection, o.name, o.link_id, o.type, o.asu,
+SERIALIZE_C(Connection, o.name, o.link_id, o.type, o.asu,
           o.partner1, o.partner2, o.reported_distance, o.reported_sym)
 
 SERIALIZE(CisPep, o.partner_c, o.partner_n, o.model_num, o.only_altloc, o.reported_angle)
@@ -146,11 +202,11 @@ SERIALIZE(StructSite::Member, o.residue_num, o.label_comp_id, o.label_asym_id,
 SERIALIZE(StructSite, o.name, o.evidence_code, o.residue, o.residue_count,
           o.details, o.members)
 
-SERIALIZE(Atom, o.name, o.altloc, o.charge, o.element, o.calc_flag,
+SERIALIZE_C(Atom, o.name, o.altloc, o.charge, o.element, o.calc_flag,
           o.flag, o.tls_group_id, o.serial, o.fraction, o.pos,
           o.occ, o.b_iso, o.aniso)
 
-SERIALIZE_P(Residue, ResidueId,
+SERIALIZE_P_C(Residue, ResidueId,
             o.subchain, o.entity_id, o.label_seq, o.entity_type,
             o.het_flag, o.flag, o.ss_from_file, o.strand_sense_from_file,
             o.sifts_unp, o.group_idx, o.atoms)
@@ -194,13 +250,35 @@ SERIALIZE(Document, o.source, o.blocks)
 /// @param o Item to serialize
 template <typename Archive>
 void serialize(Archive& archive, Item& o) {
-  archive(o.type, o.line_number);
-  switch (o.type) {
+  // o.type is set only after the union member is constructed: if reading
+  // fails (truncated input), ~Item() must not destroy unconstructed storage.
+  ItemType type;
+  archive(type, o.line_number);
+  switch (type) {
     case ItemType::Pair:
-    case ItemType::Comment: new(&o.pair) cif::Pair; archive(o.pair); break;
-    case ItemType::Loop: new(&o.loop) cif::Loop; archive(o.loop); break;
-    case ItemType::Frame: new(&o.frame) cif::Block; archive(o.frame); break;
-    case ItemType::Erased: break;
+    case ItemType::Comment:
+      new(&o.pair) cif::Pair; o.type = type; archive(o.pair); break;
+    case ItemType::Loop:
+      new(&o.loop) cif::Loop; o.type = type; archive(o.loop); break;
+    case ItemType::Frame: {
+      // Save frames do not nest in CIF. Limit the depth of nested frames
+      // read from the input, otherwise the recursion can overflow the stack.
+      static thread_local int frame_depth = 0;
+      if (frame_depth >= 32)
+        fail("serialize: save frames nested too deeply in the input");
+      new(&o.frame) cif::Block; o.type = type;
+      ++frame_depth;
+      struct DepthGuard {
+        int& depth;
+        ~DepthGuard() { --depth; }
+      } guard{frame_depth};
+      archive(o.frame);
+      break;
+    }
+    case ItemType::Erased:
+      o.type = type; break;
+    default:
+      fail("serialize: invalid cif::Item type in the input");
   }
 }
 /// @brief Serialize const CIF Item.
@@ -223,6 +301,8 @@ void serialize(Archive& archive, const Item& o) {
 
 #undef SERIALIZE
 #undef SERIALIZE_P
+#undef SERIALIZE_C
+#undef SERIALIZE_P_C
 #undef SERIALIZE_T1
 
 #endif
