@@ -463,6 +463,35 @@ class TestConversion(unittest.TestCase):
         check_sw(scala, 'SCALA', '', classif.DataScaling)
         check_sw(mosflm, 'MOSFLM', '', classif.DataReduction)
 
+class TestXdsAscii(unittest.TestCase):
+    def test_item_iset_out_of_range(self):
+        def xds_ascii(item_iset, nlines):
+            # 7 columns: H, K, L, IOBS, SIGMA(IOBS), an extra column, ISET
+            lines = ["!FORMAT=XDS_ASCII    MERGE=TRUE    FRIEDEL'S_LAW=TRUE",
+                     '!NUMBER_OF_ITEMS_IN_EACH_DATA_RECORD=7',
+                     '!ITEM_H=1', '!ITEM_K=2', '!ITEM_L=3', '!ITEM_IOBS=4',
+                     '!ITEM_SIGMA(IOBS)=5', '!ITEM_ISET=%d' % item_iset,
+                     '!END_OF_HEADER']
+            lines += ['%6d%6d%6d 1.000E+02 1.000E+01 9.9 1' % (i, 1, 2)
+                      for i in range(nlines)]
+            return '\n'.join(lines + ['!END_OF_DATA', ''])
+        path = get_path_for_tempfile(suffix='.HKL')
+        try:
+            with open(path, 'w') as f:
+                f.write(xds_ascii(7, 3))
+            xds = gemmi.read_xds_ascii(path)
+            self.assertEqual(xds.data_size, 3)
+            if numpy is not None:  # iset_array needs NumPy
+                self.assertEqual(list(xds.iset_array), [1, 1, 1])
+            # ITEM_ISET beyond the end of data lines: an error, not a loop
+            # up to ITEM_ISET for every line (that took seconds per line)
+            with open(path, 'w') as f:
+                f.write(xds_ascii(2000000000, 100))
+            with self.assertRaises(RuntimeError):
+                gemmi.read_xds_ascii(path)
+        finally:
+            os.remove(path)
+
 class TestReciprocalGrid(unittest.TestCase):
     @unittest.skipIf(numpy is None, 'requires NumPy')
     def test_array_conversion(self):

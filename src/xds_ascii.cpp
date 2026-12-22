@@ -288,8 +288,14 @@ void XdsAscii::read_stream(AnyStream& line_reader, const std::string& source) {
         fail("failed to parse data line:\n", line);
       if (iset_col >= read_columns) {
         const char* iset_ptr = result.ptr;
-        for (int j = read_columns+1; j < iset_col; ++j)
-          iset_ptr = skip_word(skip_blank(iset_ptr));
+        // iset_col comes from the header; stop at the end of the line
+        // (which may end with a newline, so check for progress, not NUL)
+        for (int j = read_columns+1; j < iset_col; ++j) {
+          const char* next = skip_word(skip_blank(iset_ptr));
+          if (next == iset_ptr)
+            break;
+          iset_ptr = next;
+        }
         r.iset = simple_atoi(iset_ptr);
       }
     }
