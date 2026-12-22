@@ -291,12 +291,16 @@ static void add_polymer_links(PolymerType polymer_type,
     ChemComp::Group p_group = ri2.orig_chemcomp ? ri2.orig_chemcomp->group
                                                 : ChemComp::Group::Null;
     if (const ChemComp* cc2 = ri2.orig_chemcomp) {
+      // The first nucleotide alias group, as for O3' above, but on the P side
+      // an SDNA/RNA alias group takes precedence (it selects the sp link).
       for (const ChemComp::Aliasing& aliasing : cc2->aliases)
         if (ChemComp::is_nucleotide_group(aliasing.group)) {
-          link.aliasing2 = &aliasing;
-          if (cc2->group != ChemComp::Group::SDnaRna)
-            p_group = aliasing.group;
-          if (p_group == ChemComp::Group::SDnaRna)
+          if (!link.aliasing2 || aliasing.group == ChemComp::Group::SDnaRna) {
+            link.aliasing2 = &aliasing;
+            if (cc2->group != ChemComp::Group::SDnaRna)
+              p_group = aliasing.group;
+          }
+          if (aliasing.group == ChemComp::Group::SDnaRna)
             break;
         }
       if (link.aliasing2)

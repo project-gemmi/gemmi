@@ -117,6 +117,51 @@ _chem_comp_alias.group
 _chem_comp_alias.atom_id
 _chem_comp_alias.atom_id_standard
 "SDNA/RNA" PS P
+data_XP2
+_chem_comp.id XP2
+_chem_comp.group non-polymer
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+XP2 P P
+XP2 "O3'" O
+loop_
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+DNA ? P
+RNA "O3'" "O3'"
+data_XSP
+_chem_comp.id XSP
+_chem_comp.group DNA
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+XSP PS P
+XSP "O3'" O
+loop_
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+DNA "O3'" "O3'"
+"SDNA/RNA" PS P
+data_XSS
+_chem_comp.id XSS
+_chem_comp.group SDNA/RNA
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+XSS PS P
+XSS "O3'" O
+loop_
+_chem_comp_alias.group
+_chem_comp_alias.atom_id
+_chem_comp_alias.atom_id_standard
+DNA "O3'" "O3'"
+"SDNA/RNA" PS P
 data_link_TRANS
 _chem_link.id TRANS
 _chem_link.comp_id_1 .
@@ -177,7 +222,10 @@ PEPTIDE_ATOMS = {'AAA': ['N', 'CA', 'C', 'O'],
 NUCLEOTIDE_ATOMS = {'DA': ['P', "O3'"],
                     'XO3': ['P', "O3'"],
                     'XPP': ['P', "O3'"],
-                    'PSA': ['PS', "O3'"]}
+                    'PSA': ['PS', "O3'"],
+                    'XP2': ['P', "O3'"],
+                    'XSP': ['PS', "O3'"],
+                    'XSS': ['PS', "O3'"]}
 
 
 def _make_atom(name, pos):
@@ -289,6 +337,26 @@ class TestTopoAliases(unittest.TestCase):
         st = nucleotide_structure(['DA', 'PSA'])
         topo = self.topo(st)
         self.assertEqual(link_ids(topo), [[], ['sp']])
+
+    def test_first_nucleotide_alias_group_on_p_side(self):
+        # XP2 has two nucleotide alias groups; the first one (DNA) blocks P.
+        # Both sides take the first group, as match_link() does.
+        st = nucleotide_structure(['DA', 'XP2', 'DA'])
+        topo = self.topo(st)
+        self.assertEqual(link_ids(topo), [[], ['gap'], ['p']])
+        ch = st[0]['A']
+        alt = '\0'
+        self.assertIsNone(self.monlib.match_link(ch[0], "O3'", alt,
+                                                 ch[1], 'P', alt)[0])
+
+    def test_sdna_rna_alias_group_after_another_on_p_side(self):
+        # On the P side an SDNA/RNA alias group is used even if it is not
+        # the first nucleotide alias group: for XSP (group DNA) and for XSS
+        # (group SDNA/RNA). XSP gives sp also with the previous rule.
+        for name in ['XSP', 'XSS']:
+            st = nucleotide_structure(['DA', name])
+            topo = self.topo(st)
+            self.assertEqual(link_ids(topo), [[], ['sp']], name)
 
 
 if __name__ == '__main__':
