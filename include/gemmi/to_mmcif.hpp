@@ -13,12 +13,6 @@
 
 namespace gemmi {
 
-/// @brief Formatting of Cartesian coordinates and occupancies in _atom_site.
-enum class AtomSitePrecision : unsigned char {
-  Conventional,  ///< Use Gemmi's conventional coordinate and occupancy precision.
-  RoundTrip      ///< Preserve the stored finite double coordinates and float occupancies.
-};
-
 /// @brief Control which mmCIF data groups to write and how to format them.
 ///
 /// This struct uses bit-fields to selectively enable/disable writing of
@@ -92,13 +86,13 @@ struct MmcifOutputGroups {
   bool group_pdb:1;
   /// @brief Write authentic atom and component IDs (_atom_site.auth_atom_id and auth_comp_id).
   bool auth_all:1;
+  /// @brief Round-trip finite atom coordinates, occupancy, B and emitted U values.
+  bool exact_numbers : 1;
   /// @brief Numbering of symmetry operations in symmetry codes (_struct_conn)
   /// and in the list of operations (_symmetry_equiv). The list is written for
   /// crystal structures with _struct_conn (conn), or with symmetry if the block
   /// has no list and no _struct_conn.
   SymopNumbering symop_numbering = SymopNumbering::PDB;
-  /// @brief Numerical precision for coordinates and occupancies in mmCIF and mmJSON.
-  AtomSitePrecision atom_site_precision = AtomSitePrecision::Conventional;
 
   /// @brief Constructor initializing all groups to the same value.
   /// @param all Set all groups to true (write everything) or false (write nothing).
@@ -111,7 +105,7 @@ struct MmcifOutputGroups {
       struct_biol(all), assembly(all), conn(all), cis(all), modres(all),
       struct_site(all),
       scale(all), atom_type(all), entity_poly_seq(all), tls(all),
-      software(all), group_pdb(all), auth_all(false) {}
+      software(all), group_pdb(all), auth_all(false), exact_numbers(false) {}
 };
 
 /// @brief Populate an existing mmCIF block with data from a Structure.

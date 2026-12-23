@@ -1037,26 +1037,31 @@ The first three lines of the previous example can be replaced with:
 
   >>> groups = gemmi.MmcifOutputGroups(False, cell=True, atoms=True)
 
-By default, the atom-site Cartesian coordinates and occupancy use Gemmi's
-conventional precision (up to nine and six significant digits, respectively).
-Select round-trip precision to write enough significant digits to recover each
-finite coordinate (`double`) and raw occupancy (`float`) exactly, including
-signed zero. The same option applies when writing the resulting document as
-mmJSON. The formatting of nonfinite values follows the conventional policy.
+By default, Gemmi writes Cartesian coordinates with up to nine significant
+digits and occupancy, isotropic B and anisotropic U values with up to six.
+Set `exact_numbers` to recover the stored finite values exactly when reading
+the resulting mmCIF or mmJSON with Gemmi under round-to-nearest arithmetic.
+This covers `Cartn_x`, `Cartn_y`, `Cartn_z`, `occupancy`, `B_iso_or_equiv` and
+all six U components of emitted `_atom_site_anisotrop` records.
+
+Where available, floating-point `std::to_chars` supplies a shortest round-trip
+representation. Other platforms may use more digits. This option does not
+change which records are written, how nonfinite values are formatted, or
+how PDB files are written.
 
 .. tab:: C++
 
     .. code-block:: cpp
 
       gemmi::MmcifOutputGroups groups(true);
-      groups.atom_site_precision = gemmi::AtomSitePrecision::RoundTrip;
+      groups.exact_numbers = true;
       auto doc = gemmi::make_mmcif_document(structure, groups);
 
 .. tab:: Python
 
     .. code-block:: python
 
-      groups = gemmi.MmcifOutputGroups(True, atom_site_precision=gemmi.AtomSitePrecision.RoundTrip)
+      groups = gemmi.MmcifOutputGroups(True, exact_numbers=True)
       doc = structure.make_mmcif_document(groups)
 
 We also have a convenience function `make_mmcif_headers()` that writes everything except

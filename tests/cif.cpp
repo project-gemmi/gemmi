@@ -176,11 +176,19 @@ TEST_CASE("atom-site round-trip precision") {
   atoms[3].occ = Float::max();
   atoms[4].pos = gemmi::Position(Double::min(), -Double::denorm_min(), Double::epsilon());
   atoms[4].occ = Float::denorm_min();
+  atoms[0].b_iso = std::nextafter(20.f, 21.f);
+  atoms[1].b_iso = -0.f;
+  atoms[2].aniso = {Float::min(), Float::max(), Float::denorm_min(),
+                    -0.f, std::nextafter(1.f, 2.f), std::nextafter(1.f, 0.f)};
+  atoms[4].aniso = {0.12345678f, 0.23456789f, 0.34567891f,
+                    -0.012345678f, 0.045678912f, -0.091234567f};
+  CHECK_FALSE(gemmi::MmcifOutputGroups(false).exact_numbers);
+  CHECK_FALSE(gemmi::MmcifOutputGroups(true).exact_numbers);
 
   gemmi::MmcifOutputGroups groups(true);
   cif::Document conventional = gemmi::make_mmcif_document(st);
   cif::Document explicit_conventional = gemmi::make_mmcif_document(st, groups);
-  groups.atom_site_precision = gemmi::AtomSitePrecision::RoundTrip;
+  groups.exact_numbers = true;
   cif::Document precise = gemmi::make_mmcif_document(st, groups);
   cif::Loop* conventional_loop = conventional.sole_block().find_loop("_atom_site.id").get_loop();
   cif::Loop* precise_loop = precise.sole_block().find_loop("_atom_site.id").get_loop();
@@ -214,9 +222,13 @@ TEST_CASE("atom-site round-trip precision") {
         CHECK_EQ(restored_atoms[i].pos.y, atoms[i].pos.y);
         CHECK_EQ(restored_atoms[i].pos.z, atoms[i].pos.z);
         CHECK_EQ(restored_atoms[i].occ, atoms[i].occ);
+        CHECK_EQ(restored_atoms[i].b_iso, atoms[i].b_iso);
+        CHECK(restored_atoms[i].aniso.elements_pdb() == atoms[i].aniso.elements_pdb());
       }
       CHECK(std::signbit(restored_atoms[2].pos.z));
       CHECK(std::signbit(restored_atoms[2].occ));
+      CHECK(std::signbit(restored_atoms[1].b_iso));
+      CHECK(std::signbit(restored_atoms[2].aniso.u12));
       CHECK_LT(restored_atoms[0].pos.dist_sq(restored_atoms[1].pos), 1.0);
       CHECK_NE(restored_atoms[0].occ, restored_atoms[1].occ);
       std::string next_text = write_atom_site_document(
@@ -224,6 +236,17 @@ TEST_CASE("atom-site round-trip precision") {
       CHECK_EQ(next_text, text);
       text = std::move(next_text);
     }
+  }
+}
+
+TEST_CASE("exact numbers preserve omission of zero-trace displacement tensors") {
+  gemmi::Structure st = make_atom_site_fixture();
+  fixture_atoms(st)[0].aniso = {1.f, -1.f, 0.f, 0.5f, 0.f, 0.f};
+  gemmi::MmcifOutputGroups groups(true);
+  for (bool exact : {false, true}) {
+    groups.exact_numbers = exact;
+    auto doc = gemmi::make_mmcif_document(st, groups);
+    CHECK_FALSE(doc.sole_block().has_tag("_atom_site_anisotrop.id"));
   }
 }
 
@@ -235,10 +258,12 @@ TEST_CASE("atom-site round-trip precision keeps nonfinite semantics") {
   atoms[0].occ = std::numeric_limits<float>::infinity();
   atoms[1].occ = -std::numeric_limits<float>::infinity();
   atoms[2].occ = NAN;
+  atoms[2].b_iso = NAN;
+  atoms[2].aniso = {1.f, 1.f, 1.f, NAN, 0.f, 0.f};
 
   gemmi::MmcifOutputGroups groups(true);
   auto conventional = gemmi::make_mmcif_document(st, groups);
-  groups.atom_site_precision = gemmi::AtomSitePrecision::RoundTrip;
+  groups.exact_numbers = true;
   auto precise = gemmi::make_mmcif_document(st, groups);
   for (bool mmjson : {false, true}) {
     CAPTURE(mmjson);
