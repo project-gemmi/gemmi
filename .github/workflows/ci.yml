@@ -49,7 +49,7 @@ jobs:
       shell: bash
       run: |
         cmake --version
-        cmake $GITHUB_WORKSPACE -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DCMAKE_CXX_STANDARD=14
+        cmake $GITHUB_WORKSPACE -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DCMAKE_CXX_STANDARD=14 -DEXTRA_WARNINGS=ON
         cmake --build . -j3
         cmake --build . --target check -j3
     - name: Install
@@ -106,7 +106,7 @@ jobs:
         g++ --version
         python3 -m venv pyenv
         source pyenv/bin/activate
-        export SKBUILD_CMAKE_ARGS='-DFETCH_ZLIB_NG=ON;-DCMAKE_BUILD_TYPE=None'
+        export SKBUILD_CMAKE_ARGS='-DFETCH_ZLIB_NG=ON;-DCMAKE_BUILD_TYPE=None;-DEXTRA_WARNINGS=ON'
         python3 -m pip install -v .
         python3 -m pip install numpy
         python3 -m unittest discover -v -s tests/
@@ -210,7 +210,7 @@ jobs:
         cmake --version
         mkdir build
         cd build
-        cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_PYTHON=1 -DPython_EXECUTABLE=python3 -DBUILD_SHARED_LIBS=ON -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG"
+        cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_PYTHON=1 -DPython_EXECUTABLE=python3 -DBUILD_SHARED_LIBS=ON -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG" -DEXTRA_WARNINGS=ON
         cmake --build . --config RelWithDebInfo -- -j2
         cmake --build . --config RelWithDebInfo --target check -- -j2
         sudo cmake --install . --config RelWithDebInfo
@@ -265,7 +265,7 @@ jobs:
     - name: build and test
       run: |
         pwd
-        cmake . -DUSE_PYTHON=1 -DPython_EXECUTABLE=/usr/bin/python3.9 -DFETCH_ZLIB_NG=ON
+        cmake . -DUSE_PYTHON=1 -DPython_EXECUTABLE=/usr/bin/python3.9 -DFETCH_ZLIB_NG=ON -DEXTRA_WARNINGS=ON
         make -j2
         make -j2 check
         make install
@@ -301,7 +301,7 @@ jobs:
         python3 -m venv pyenv
         source pyenv/bin/activate
         python3 -m pip install nanobind typing_extensions numpy
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DBUILD_SHARED_LIBS=OFF
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DBUILD_SHARED_LIBS=OFF -DEXTRA_WARNINGS=ON
         cmake --build build -j2
         cmake --build build --target check -j2
         PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
@@ -324,7 +324,7 @@ jobs:
         python3 -m venv pyenv
         . pyenv/bin/activate
         python3 -m pip install nanobind typing_extensions numpy
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DUSE_ZLIB_NG=ON
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DUSE_ZLIB_NG=ON -DEXTRA_WARNINGS=ON
         cmake --build build -j2
         cmake --build build --target check -j2
         PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
@@ -349,7 +349,7 @@ jobs:
         python3 -m pip install nanobind typing_extensions numpy
         # LTO off: with Alpine's fortify headers, LTO fails to link the Python
         # module ("inlining failed in call to 'always_inline' 'vsnprintf'"), see #498.
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON=1 -DPython_EXECUTABLE="$(which python3)" -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DEXTRA_WARNINGS=ON
         cmake --build build -j2
         cmake --build build --target check -j2
         PYTHONPATH=build/py python3 -m unittest discover -v -s tests/
