@@ -38,9 +38,17 @@ This program validates CIF and mmCIF files. It can:
 
     gemmi validate -m $CLIBD_MON/a/AAA.cif
 
+If an item has many invalid values, only the first 10 are listed,
+followed by the count of the rest; `--max-per-item=N` changes this number
+(1 lists only the first one, 0 all of them), as does `-v` (all of them).
+
 Before validating mmCIF-like files, see :ref:`the notes on DDL2 <ddl2>`.
 The dictionary used for mmCIF files is the first one
 `from here <https://mmcif.wwpdb.org/dictionaries/downloads.html>`_.
+
+Invalid values, missing mandatory items and missing category keys
+make the validation fail (exit status 1). Unknown tags, duplicated keys
+and missing parents are reported, but do not change the exit status.
 
 .. literalinclude:: validate-help.txt
    :language: console

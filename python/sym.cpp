@@ -110,7 +110,8 @@ void add_symmetry(nb::module_& m) {
     .def("__deepcopy__", [](const GroupOps& g, const nb::dict&) { return GroupOps(g); },
          nb::arg("memo"))
     .def_rw("sym_ops", &GroupOps::sym_ops,
-               "Symmetry operations (to be combined with centering vectors).")
+               "Symmetry operations (to be combined with centering vectors).",
+               nb::rv_policy::copy)
     .def_rw("cen_ops", &GroupOps::cen_ops, "Centering vectors.")
     .def("add_missing_elements", &GroupOps::add_missing_elements)
     .def("find_centering", &GroupOps::find_centering)

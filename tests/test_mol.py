@@ -642,6 +642,17 @@ aln1 ref_a 1 1 3 3 1 1
         software['version'][0] = None
         self.assertEqual(input_block.get_mmcif_category('_software'), software)
 
+    def test_metadata_list_is_a_copy(self):
+        st = gemmi.read_structure(full_path('5moo_header.pdb'))
+        software = st.meta.software
+        name = software[0].name
+        item = gemmi.SoftwareItem()
+        item.name = 'X'
+        # the assignment frees the C++ vector that an older list referred to
+        st.meta.software = [item]
+        self.assertEqual([s.name for s in st.meta.software], ['X'])
+        self.assertEqual(software[0].name, name)
+
     def test_5moo_header(self):
         st = gemmi.read_structure(full_path('5moo_header.pdb'))
         self.assertEqual([site.name for site in st.sites],
@@ -1571,6 +1582,154 @@ aln1 ref_a 1 1 3 3 1 1
         self.assertEqual(self._connection_rows(st),
                          [('covale1', 'A', '', 'A'),
                           ('covale1.1', 'A', '1', 'A')])
+
+    def _ligand_with_links_to_2fold_images(self, n_operators=2):
+        # P 1 2 1: C2 is bonded to C2 of its 2-fold image (as in PDB 1b11),
+        # and C1 to O3 of the image
+        st = gemmi.Structure()
+        st.cell = gemmi.UnitCell(20, 20, 20, 90, 90, 90)
+        st.spacegroup_hm = 'P 1 2 1'
+        st.setup_cell_images()
+        model = gemmi.Model(1)
+        chain = gemmi.Chain('A')
+        res = gemmi.Residue()
+        res.name = 'LIG'
+        res.seqid = gemmi.SeqId('1')
+        for name, el, xyz in (('C1', 'C', (2.0, 5, 0.5)),
+                              ('C2', 'C', (0.75, 5, 0)),
+                              ('O3', 'O', (-3.5, 5, -0.5))):
+            atom = gemmi.Atom()
+            atom.name = name
+            atom.element = gemmi.Element(el)
+            atom.pos = gemmi.Position(*xyz)
+            res.add_atom(atom)
+        chain.add_residue(res)
+        model.add_chain(chain)
+        st.add_model(model)
+        for conn_name, name1, name2 in (('covale1', 'C2', 'C2'),
+                                        ('covale2', 'C1', 'O3')):
+            conn = gemmi.Connection()
+            conn.name = conn_name
+            conn.type = gemmi.ConnectionType.Covale
+            conn.asu = gemmi.Asu.Different
+            conn.partner1 = gemmi.AtomAddress('A', gemmi.SeqId('1'), 'LIG', name1)
+            conn.partner2 = gemmi.AtomAddress('A', gemmi.SeqId('1'), 'LIG', name2)
+            st.connections.append(conn)
+        assembly = gemmi.Assembly('1')
+        gen = gemmi.Assembly.Gen()
+        gen.chains = ['A']
+        for op_name, diag in (('1', [1, 1, 1]), ('2', [-1, 1, -1]))[:n_operators]:
+            op = gemmi.Assembly.Operator()
+            op.name = op_name
+            mat = gemmi.Mat33([[diag[0], 0, 0], [0, diag[1], 0], [0, 0, diag[2]]])
+            op.transform = gemmi.Transform(mat, gemmi.Vec3(0, 0, 0))
+            gen.operators.append(op)
+        assembly.generators.append(gen)
+        st.assemblies.append(assembly)
+        return st
+
+    def _connection_distances(self, st):
+        model = st[0]
+        return [model.find_cra(conn.partner1).atom.pos.dist(
+                    model.find_cra(conn.partner2).atom.pos)
+                for conn in st.connections]
+
+    def test_assembly_connections_between_copies(self):
+        # connections to symmetry images are kept in assemblies (#432)
+        st = self._ligand_with_links_to_2fold_images()
+        st.transform_to_assembly('1', gemmi.HowToNameCopiedChain.AddNumber)
+        self.assertEqual(self._connection_rows(st),
+                         [('covale1', 'A1', '', 'A2'),
+                          ('covale2', 'A1', '', 'A2'),
+                          ('covale2.1', 'A2', '', 'A1')])
+        for conn in st.connections:
+            self.assertEqual(conn.asu, gemmi.Asu.Same)
+        for dist in self._connection_distances(st):
+            self.assertAlmostEqual(dist, 1.5, delta=0.02)
+        doc = st.make_mmcif_document()
+        block = doc.sole_block()
+        self.assertEqual(list(block.find_values('_struct_conn.id')),
+                         ['covale1', 'covale2', 'covale2.1'])
+        self.assertEqual(set(block.find_values('_struct_conn.ptnr2_symmetry')),
+                         {'1_555'})
+        st2 = gemmi.make_structure_from_block(block)
+        self.assertEqual(self._connection_rows(st2), self._connection_rows(st))
+
+        # not with Dup naming: copies differ only in segment, which the
+        # writers ignore, so the link would be written with distance 0
+        st = self._ligand_with_links_to_2fold_images()
+        st.transform_to_assembly('1', gemmi.HowToNameCopiedChain.Dup)
+        self.assertEqual(len(st[0]), 2)
+        self.assertEqual(len(st.connections), 0)
+
+        # without the copy of the partner the connection is not kept
+        st = self._ligand_with_links_to_2fold_images(n_operators=1)
+        st.transform_to_assembly('1', gemmi.HowToNameCopiedChain.AddNumber)
+        self.assertEqual(len(st.connections), 0)
+
+    def _assembly_with_shifted_copy(self, st):
+        assembly = gemmi.Assembly('1')
+        gen = gemmi.Assembly.Gen()
+        gen.chains = ['A']
+        mat = gemmi.Mat33([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        for op_name, vec in (('1', gemmi.Vec3(0, 0, 0)), ('2', gemmi.Vec3(8, 0, 0))):
+            op = gemmi.Assembly.Operator()
+            op.name = op_name
+            op.transform = gemmi.Transform(mat, vec)
+            gen.operators.append(op)
+        assembly.generators.append(gen)
+        st.assemblies.append(assembly)
+
+    def test_assembly_connections_without_symmetry(self):
+        # Connections without symmetry information (Asu.Any) between atoms
+        # of the same asu are copied like Asu.Same ones.
+        how = gemmi.HowToNameCopiedChain.AddNumber
+        expected = [('covale1', 'A1', '', 'A1'), ('covale1.1', 'A2', '', 'A2')]
+        # no space group (e.g. a cryo-EM model)
+        st = self._ligand_with_same_asu_link()
+        st.connections[0].asu = gemmi.Asu.Any
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(self._connection_rows(st), expected)
+        self.assertEqual([c.asu for c in st.connections], [gemmi.Asu.Same] * 2)
+        # no space group, and the nearest image of C2 is a lattice translation:
+        # not a link within the asu, so not copied into the copies
+        st = self._ligand_with_same_asu_link()
+        st[0][0][0][1].pos = gemmi.Position(28.5, 0, 0)
+        st.connections[0].asu = gemmi.Asu.Any
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(len(st.connections), 0)
+        # LINK record without the symmetry fields, crystal in P 1
+        atom = 'HETATM{:5d} {:4s} LIG A   1    {:8.3f}{:8.3f}{:8.3f}  1.00 20.00           C'
+        pdb = '\n'.join([
+            'CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1',
+            'LINK         C1  LIG A   1                 C2  LIG A   1',
+            atom.format(1, ' C1', 0.0, 0, 0),
+            atom.format(2, ' C2', 1.5, 0, 0),
+            'END', ''])
+        st = gemmi.read_pdb_string(pdb)
+        self.assertEqual([c.asu for c in st.connections], [gemmi.Asu.Any])
+        st.connections[0].name = 'covale1'
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(self._connection_rows(st), expected)
+        for conn in st.connections:
+            cra1 = st[0].find_cra(conn.partner1)
+            cra2 = st[0].find_cra(conn.partner2)
+            self.assertAlmostEqual(cra1.atom.pos.dist(cra2.atom.pos), 1.5)
+        # links to symmetry images (P 1 2 1, as in the test above) without
+        # symmetry information: kept between the copies, as Asu.Different
+        st = self._ligand_with_links_to_2fold_images()
+        for conn in st.connections:
+            conn.asu = gemmi.Asu.Any
+        st.transform_to_assembly('1', how)
+        self.assertEqual(self._connection_rows(st),
+                         [('covale1', 'A1', '', 'A2'),
+                          ('covale2', 'A1', '', 'A2'),
+                          ('covale2.1', 'A2', '', 'A1')])
+        for dist in self._connection_distances(st):
+            self.assertAlmostEqual(dist, 1.5, delta=0.02)
 
     def test_assembly_with_removed_subchain(self):
         # the assembly refers to subchain C (a water) that is not in the model

@@ -411,12 +411,16 @@ class TestDictionary(unittest.TestCase):
         ddl = cif.Ddl(logger=(lambda msg: msg_list.append(msg), 6))
         ddl.read_ddl(cif.read(full_path('mmcif_pdbx_v50_frag.dic')))
         self.assertEqual(msg_list, [])
-        ddl.validate_cif(doc)
+        self.assertFalse(ddl.validate_cif(doc))
         self.assertEqual(msg_list,
                          ['[dummy_block] unknown tag _custom_tag',
                           '[dummy_block] unknown tag _another_one',
                           '[dummy_block] missing mandatory tag: _atom_site.id',
                           '[dummy_block] missing category key: _atom_site.id'])
+        # without the mandatory-item check, unknown tags alone don't fail
+        ddl_nm = cif.Ddl(logger=(None, 0), use_mandatory=False)
+        ddl_nm.read_ddl(cif.read(full_path('mmcif_pdbx_v50_frag.dic')))
+        self.assertTrue(ddl_nm.validate_cif(doc))
 
         # try out set_logger()
         counter = 0
@@ -460,6 +464,339 @@ class TestDictionary(unittest.TestCase):
         ddl.validate_cif(doc)
         expected.insert(-1, 'string:15 [b2] value out of expected range: 10.5')
         self.assertEqual(msg_list, expected)
+
+    def test_validation_issues(self):
+        dic = full_path('mmcif_pdbx_v50_frag.dic')
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read(dic))
+        doc = cif.read_string("""
+            data_b3
+            _custom_tag 5
+            loop_
+            _atom_site.id
+            _atom_site.auth_asym_id
+            _atom_site.attached_hydrogens
+            1 A 1
+            2 'hey hey' -1
+            2 A -2
+            2 B 1
+        """)
+        issues = ddl.find_issues(doc)
+        Kind = cif.DdlIssue.Kind
+        self.assertEqual([(i.kind, i.is_error, i.tag, i.line, i.count) for i in issues],
+                         [(Kind.UnknownTag, False, '_custom_tag', -1, 1),
+                          (Kind.BadValue, True, '_atom_site.auth_asym_id', 4, 1),
+                          (Kind.BadValue, True, '_atom_site.attached_hydrogens', 4, 2),
+                          (Kind.DuplicatedKey, False, '_atom_site.id', -1, 2)])
+        self.assertEqual(issues[0].block, 'b3')
+        self.assertEqual(issues[0].examples, [])
+        self.assertEqual([(e.row, e.text) for e in issues[1].examples],
+                         [(1, 'hey hey')])
+        self.assertEqual([(e.row, e.text) for e in issues[2].examples],
+                         [(1, '-1'), (2, '-2')])
+        self.assertEqual(issues[2].message, '_atom_site.attached_hydrogens: '
+                                            'value out of expected range: -1')
+        self.assertEqual([(e.row, e.text) for e in issues[3].examples],
+                         [(2, 'id=2'), (3, 'id=2')])
+        self.assertEqual(issues[3].message, 'category atom_site has 2 duplicated keys,'
+                                            ' first one:\n  id=2')
+        self.assertFalse(ddl.validate_cif(doc))
+        # issues in save frames are reported, but do not fail validation
+        doc_frame = cif.read_string('data_d\nsave_f\n'
+                                    '_atom_site.attached_hydrogens -1\nsave_\n')
+        frame_issues = ddl.find_issues(doc_frame)
+        self.assertEqual({(i.kind, i.is_error, i.block) for i in frame_issues},
+                         {(Kind.BadValue, False, 'f'),
+                          (Kind.MissingItem, False, 'f'),
+                          (Kind.MissingKey, False, 'f')})
+        self.assertTrue(ddl.validate_cif(doc_frame))
+        # max_per_item limits the stored examples, not the count
+        ddl.max_per_item = 1
+        issues = ddl.find_issues(doc)
+        self.assertEqual([(issues[3].count, len(issues[3].examples))], [(2, 1)])
+        ddl.max_per_item = 10
+
+        # 12 invalid values of one item: one issue with count 12;
+        # max_per_item limits the logged values and the examples
+        rows = ''.join('%d A -1\n' % n for n in range(1, 13))
+        doc = cif.read_string('data_b4\nloop_\n_atom_site.id\n'
+                              '_atom_site.auth_asym_id\n'
+                              '_atom_site.attached_hydrogens\n' + rows)
+        for max_per_item, n_logged, n_examples in [(10, 11, 10), (0, 12, 12),
+                                                   (1, 2, 1)]:
+            msg_list = []
+            ddl.set_logger(lambda msg: msg_list.append(msg))
+            ddl.max_per_item = max_per_item
+            issues = ddl.find_issues(doc)
+            self.assertEqual([(i.kind, i.count) for i in issues], [(Kind.BadValue, 12)])
+            self.assertEqual(len(issues[0].examples), n_examples)
+            self.assertEqual(len(msg_list), n_logged)
+        self.assertEqual(msg_list, [
+            'string:2 [b4] _atom_site.attached_hydrogens: '
+            'value out of expected range: -1',
+            'string:2 [b4] _atom_site.attached_hydrogens: ... and 11 more'])
+
+    def test_validation_enumeration_list_only_once(self):
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read_string("""
+            data_pet_species
+              _name '_pet_species'
+              _type char
+              loop_ _enumeration  parrot cat dog
+            data_pet_id
+              _name '_pet_id'
+              _type numb
+        """))
+        doc = cif.read_string('data_pets\nloop_ _pet_id _pet_species\n'
+                              '1 hippo\n2 cat\n3 snake\n')
+        msg_list = []
+        ddl.set_logger(lambda msg: msg_list.append(msg))
+        issues = ddl.find_issues(doc)
+        self.assertEqual(msg_list, [
+            'string:2 [pets] _pet_species: hippo is not one of the allowed values:'
+            '\n  parrot\n  cat\n  dog',
+            'string:2 [pets] _pet_species: snake is not one of the allowed values'
+            ' (see above)'])
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].count, 2)
+        self.assertEqual(issues[0].message,
+                         '_pet_species: hippo is not one of the allowed values:'
+                         '\n  parrot\n  cat\n  dog')
+        self.assertEqual([(e.row, e.text) for e in issues[0].examples],
+                         [(0, 'hippo'), (2, 'snake')])
+
+    def test_validation_issues_missing_parent(self):
+        def find_issues(dic, text, max_per_item):
+            ddl = cif.Ddl(logger=(None, 0), print_unknown_tags=False,
+                          use_regex=False, use_mandatory=False,
+                          use_unique_keys=False, use_linked_groups=True)
+            ddl.read_ddl(cif.read_string(dic))
+            ddl.max_per_item = max_per_item
+            issues = ddl.find_issues(cif.read_string(text))
+            return sorted((i.kind, i.is_error, i.tag, i.count,
+                           [(e.row, e.text) for e in i.examples])
+                          for i in issues)
+        Kind = cif.DdlIssue.Kind
+        # _item_linked: nulls are skipped, a single value has row -1
+        item_linked = '''data_test
+            save__c.id
+            _item.name '_c.id'
+            loop_
+            _item_linked.child_name
+            _item_linked.parent_name
+            '_c.id'   '_p.id'
+            '_e.code' '_q.code'
+            save_'''
+        text = 'data_b loop_ _p.id 1 2 loop_ _c.id 1 3 ? 4 3 _q.code y _e.code x'
+        self.assertEqual(find_issues(item_linked, text, 10),
+                         [(Kind.MissingParent, False, '_c.id', 3,
+                           [(1, '3'), (3, '4'), (4, '3')]),
+                          (Kind.MissingParent, False, '_e.code', 1, [(-1, 'x')])])
+        self.assertEqual(find_issues(item_linked, text, 1),
+                         [(Kind.MissingParent, False, '_c.id', 3, [(1, '3')]),
+                          (Kind.MissingParent, False, '_e.code', 1, [(-1, 'x')])])
+        # _pdbx_item_linked_group_list
+        linked_group = '''data_test
+            loop_
+            _pdbx_item_linked_group_list.child_category_id
+            _pdbx_item_linked_group_list.link_group_id
+            _pdbx_item_linked_group_list.child_name
+            _pdbx_item_linked_group_list.parent_name
+            c 1 '_c.a' '_p.a'
+            c 1 '_c.b' '_p.b' '''
+        text = '''data_b loop_ _p.a _p.b 1 x 2 y
+                  loop_ _c.a _c.b 1 x 1 y 2 y ? ? 3 z'''
+        self.assertEqual(find_issues(linked_group, text, 10),
+                         [(Kind.MissingParent, False, '_c.a', 2,
+                           [(1, '1+y'), (4, '3+z')])])
+        self.assertEqual(find_issues(linked_group, text, 1),
+                         [(Kind.MissingParent, False, '_c.a', 2, [(1, '1+y')])])
+
+    def test_validation_category_without_key(self):
+        dic = cif.read_string("""data_test
+            save_x
+            _category.id x
+            _category.mandatory_code no
+            save_
+            save__x.a
+            _item.name '_x.a'
+            _item.category_id x
+            _item.mandatory_code no
+            save_""")
+        ddl = cif.Ddl(logger=(None, 0), print_unknown_tags=False,
+                      use_regex=False, use_mandatory=False)
+        ddl.read_ddl(dic)
+        # without _category_key.name every row has the same (empty) key,
+        # as in earlier versions
+        issues = ddl.find_issues(cif.read_string('data_b loop_ _x.a 1 1 2'))
+        self.assertEqual([(i.kind, i.tag, i.count) for i in issues],
+                         [(cif.DdlIssue.Kind.DuplicatedKey, '_x.a', 2)])
+
+    # a minimal DDL2 dictionary with _item.mandatory_code and
+    # _pdbx_item.mandatory_code (also without _pdbx_item.name, as in v50)
+    PROFILE_TEST_DIC = """\
+data_test.dic
+_dictionary.title test.dic
+save_thing
+  _category.id thing
+  _category.mandatory_code no
+  _category_key.name '_thing.id'
+save_
+save__thing.id
+  _item.name '_thing.id'
+  _item.category_id thing
+  _item.mandatory_code yes
+save_
+save__thing.name
+  _item.name '_thing.name'
+  _item.category_id thing
+  _item.mandatory_code yes
+  _pdbx_item.name '_thing.name'
+  _pdbx_item.mandatory_code no
+save_
+save__thing.size
+  _item.name '_thing.size'
+  _item.category_id thing
+  _item.mandatory_code no
+  _pdbx_item.mandatory_code yes
+save_
+save__thing.Mixed_Case
+  _item.name '_thing.Mixed_Case'
+  _item.category_id thing
+  _item.mandatory_code no
+save_
+save_other
+  _category.id other
+  _category.mandatory_code no
+  _category_key.name '_other.id'
+save_
+save__other.id
+  _item.name '_other.id'
+  _item.category_id other
+  _item.mandatory_code yes
+  _pdbx_item.mandatory_code no
+save_
+save__other.note
+  _item.name '_other.note'
+  _item.category_id other
+  _item.mandatory_code no
+save_
+"""
+
+    def test_mandatory_profiles(self):
+        def messages(ddl, text):
+            msg_list = []
+            ddl.set_logger(lambda msg: msg_list.append(msg))
+            ok = ddl.validate_cif(cif.read_string(text))
+            return ok, msg_list
+        ddl = cif.Ddl(logger=(None, 0))
+        ddl.read_ddl(cif.read_string(self.PROFILE_TEST_DIC))
+        Kind = cif.DdlIssue.Kind
+
+        # archive (default): _item.mandatory_code
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.name']))
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.name ?'),
+                         (True, []))
+        # deposition: _pdbx_item.mandatory_code where given
+        ddl.mandatory_profiles = ['deposition']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.size'
+                                  ' (deposition)']))
+        # both; each item is reported once, with the profiles requiring it
+        ddl.mandatory_profiles = ['archive', 'deposition']
+        doc = cif.read_string('data_a _thing.name x')
+        ddl.set_logger((None, 0))
+        issues = ddl.find_issues(doc)
+        self.assertEqual([(i.kind, i.tag, i.profiles) for i in issues],
+                         [(Kind.MissingItem, '_thing.id', 'archive, deposition'),
+                          (Kind.MissingItem, '_thing.size', 'deposition'),
+                          (Kind.MissingKey, '_thing.id', 'archive, deposition')])
+        self.assertEqual(issues[0].message,
+                         'missing mandatory tag: _thing.id (archive, deposition)')
+        doc = cif.read_string('data_a _thing.id 1')
+        self.assertEqual([i.profiles for i in ddl.find_issues(doc)],
+                         ['archive', 'deposition'])
+        # a key that deposition says no for is required only by archive
+        doc = cif.read_string('data_a _other.note x')
+        self.assertEqual([(i.kind, i.tag, i.profiles) for i in ddl.find_issues(doc)],
+                         [(Kind.MissingItem, '_other.id', 'archive'),
+                          (Kind.MissingKey, '_other.id', 'archive')])
+        # a profile listed twice is checked once
+        ddl.mandatory_profiles = ['deposition', 'deposition']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.size'
+                                  ' (deposition)']))
+        ddl.mandatory_profiles = ['archive', 'archive']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
+                         (False, ['[a] missing mandatory tag: _thing.name']))
+
+        # user profiles
+        names = ddl.read_mandatory_profiles(cif.read_string("""\
+data_progx
+_gemmi_profile.base none
+loop_
+_gemmi_profile_item.name
+_gemmi_profile_item.mandatory_code
+'_thing.size' value
+loop_
+_gemmi_profile_category.id
+_gemmi_profile_category.mandatory_code
+other yes
+data_nokey
+loop_
+_gemmi_profile_item.name
+_gemmi_profile_item.mandatory_code
+'_thing.id' no
+"""))
+        self.assertEqual(names, ['progx', 'nokey'])
+        ddl.mandatory_profiles = ['progx']
+        doc_text = 'data_a\nloop_ _thing.id _thing.size\n1 5\n2 ?\n3 .\n'
+        self.assertEqual(messages(ddl, doc_text), (False, [
+            'string:2 [a] mandatory tag without value: _thing.size'
+            ' (2 of 3 values are ? or .) (progx)',
+            '[a] missing mandatory category: other (progx)']))
+        self.assertEqual(messages(ddl, 'data_a _thing.size 5 _other.id 1'),
+                         (False, ['[a] missing category key: _thing.id (progx)']))
+        # tags are case-insensitive, in profiles and in files
+        ddl.read_mandatory_profiles(cif.read_string(
+            "data_mixed _gemmi_profile.base none loop_ _gemmi_profile_item.name "
+            "_gemmi_profile_item.mandatory_code '_THING.mixed_case' value"))
+        ddl.mandatory_profiles = ['mixed']
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.MIXED_case ?'),
+                         (False, ['string:1 [a] mandatory tag without value: '
+                                  '_thing.mixed_case (1 of 1 values are ? or .) (mixed)']))
+        self.assertEqual(messages(ddl, 'data_a _thing.id 1 _thing.MIXED_case x'),
+                         (True, []))
+        # a profile that says no for a key item excuses the missing key
+        ddl.mandatory_profiles = ['nokey']
+        self.assertEqual(messages(ddl, 'data_a _thing.name x'), (True, []))
+
+        # errors
+        ddl.mandatory_profiles = ['unknown']
+        with self.assertRaises(RuntimeError):
+            ddl.validate_cif(cif.read_string('data_a _thing.id 1'))
+        bad_profiles = [
+            'data_p1 loop_ _gemmi_profile_item.name '
+            '_gemmi_profile_item.mandatory_code "_thing.colour" yes',
+            'data_p2 loop_ _gemmi_profile_item.name '
+            '_gemmi_profile_item.mandatory_code "_thing.size" maybe',
+            'data_p3 loop_ _gemmi_profile_category.id '
+            '_gemmi_profile_category.mandatory_code other value',
+            'data_p4 _gemmi_profile.base everything',
+            'data_progx _gemmi_profile.base none',
+            'data_archive _gemmi_profile.base none',
+            # an item given twice, also in different case
+            'data_p5 loop_ _gemmi_profile_item.name _gemmi_profile_item.mandatory_code'
+            ' "_thing.size" yes "_thing.size" no',
+            'data_p6 loop_ _gemmi_profile_item.name _gemmi_profile_item.mandatory_code'
+            ' "_thing.size" yes "_THING.SIZE" no',
+        ]
+        for text in bad_profiles:
+            with self.assertRaises(RuntimeError):
+                ddl.read_mandatory_profiles(cif.read_string(text))
+        # a document without blocks has no profiles
+        self.assertEqual(ddl.read_mandatory_profiles(cif.read_string('# none')), [])
 
 if __name__ == '__main__':
     unittest.main()

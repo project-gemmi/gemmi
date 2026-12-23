@@ -41,8 +41,13 @@ struct LinkHunt {
       for (const auto& iter : monlib.monomers)
         for (const ChemComp::Aliasing& a : iter.second.aliases)
           for (const std::pair<std::string, std::string>& r : a.related) {
-            const ChemComp::Group& gr = ChemComp::is_nucleotide_group(a.group) ? ChemComp::Group::DnaRna : a.group;
-            aliases[gr][r.second].push_back(r.first);
+            if (r.first.empty())
+              continue;
+            aliases[a.group][r.second].push_back(r.first);
+            if (ChemComp::is_nucleotide_group(a.group) && a.group != ChemComp::Group::DnaRna)
+              aliases[ChemComp::Group::DnaRna][r.second].push_back(r.first);
+            if (ChemComp::is_peptide_group(a.group) && a.group != ChemComp::Group::Peptide)
+              aliases[ChemComp::Group::Peptide][r.second].push_back(r.first);
           }
 
     for (const auto& iter : monlib.links) {
@@ -132,11 +137,13 @@ struct LinkHunt {
             bool order1;
             if (monlib_ptr->link_side_matches_residue(link.side1, cra1.residue->name, &aliasing1) &&
                 monlib_ptr->link_side_matches_residue(link.side2, cra2.residue->name, &aliasing2) &&
-                atom_match_with_alias(bond.id1.atom, cra1.atom->name, aliasing1))
+                atom_match_with_alias(bond.id1.atom, cra1.atom->name, aliasing1) &&
+                atom_match_with_alias(bond.id2.atom, cra2.atom->name, aliasing2))
               order1 = true;
             else if (monlib_ptr->link_side_matches_residue(link.side2, cra1.residue->name, &aliasing1) &&
                      monlib_ptr->link_side_matches_residue(link.side1, cra2.residue->name, &aliasing2) &&
-                     atom_match_with_alias(bond.id2.atom, cra1.atom->name, aliasing1))
+                     atom_match_with_alias(bond.id2.atom, cra1.atom->name, aliasing1) &&
+                     atom_match_with_alias(bond.id1.atom, cra2.atom->name, aliasing2))
               order1 = false;
             else
               continue;

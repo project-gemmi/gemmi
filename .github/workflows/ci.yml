@@ -221,7 +221,7 @@ jobs:
         cd docs
         sphinx-build -M doctest . _build -n -E
     - name: run tests under valgrind
-      run: PYTHONMALLOC=malloc valgrind python3 -m unittest discover -v -s tests/
+      run: PYTHONMALLOC=malloc valgrind --error-exitcode=1 python3 -m unittest discover -v -s tests/
 
   docs:
     name: "Docs build (Doxygen + Sphinx/Breathe)"

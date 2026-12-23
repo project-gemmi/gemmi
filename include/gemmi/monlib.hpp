@@ -56,7 +56,8 @@ struct GEMMI_DLL ChemLink {
     int specificity() const {
       if (!comp.empty())
         return 3;
-      return group == Group::PPeptide || group == Group::MPeptide ? 1 : 0;
+      return group == Group::PPeptide || group == Group::MPeptide ||
+             group == Group::SDnaRna ? 1 : 0;
     }
   };
 
@@ -226,13 +227,13 @@ struct GEMMI_DLL MonLib {
       return side.comp == res_name;
     auto it = monomers.find(res_name);
     if (it != monomers.end()) {
-      if (side.matches_group(it->second.group))
-        return true;
       for (const ChemComp::Aliasing& a : it->second.aliases)
         if (side.matches_group(a.group)) {
           *aliasing = &a;
           return true;
         }
+      if (side.matches_group(it->second.group))
+        return true;
     }
     return false;
   }

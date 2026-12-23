@@ -503,6 +503,7 @@ struct ChemComp {
     Dna,          ///< DNA nucleotide
     Rna,          ///< RNA nucleotide
     DnaRna,       ///< DNA/RNA mixed nucleotide
+    SDnaRna,      ///< Phosphorothioate DNA/RNA nucleotide
     Pyranose,     ///< Pyranose sugar ring
     Ketopyranose, ///< Ketopyranose sugar ring
     Furanose,     ///< Furanose sugar ring
@@ -578,6 +579,7 @@ struct ChemComp {
         case ialpha4_id("dna"):  return Group::Dna;
         case ialpha4_id("rna"):  return Group::Rna;
         case ialpha4_id("dna/"): return Group::DnaRna;
+        case ialpha4_id("sdna"): return Group::SDnaRna;
         case ialpha4_id("pyra"): return Group::Pyranose;
         case ialpha4_id("keto"): return Group::Ketopyranose;
         case ialpha4_id("fura"): return Group::Furanose;
@@ -597,6 +599,7 @@ struct ChemComp {
       case Group::Dna: return "DNA";
       case Group::Rna: return "RNA";
       case Group::DnaRna: return "DNA/RNA";
+      case Group::SDnaRna: return "SDNA/RNA";
       case Group::Pyranose: return "pyranose";
       case Group::Ketopyranose: return "ketopyranose";
       case Group::Furanose: return "furanose";
@@ -694,9 +697,9 @@ struct ChemComp {
 
   /// @brief Check if group is a nucleic acid variant.
   /// @param g Group enum value.
-  /// @return True if group is Dna, Rna, or DnaRna.
+  /// @return True if group is Dna, Rna, DnaRna, or SDnaRna.
   static bool is_nucleotide_group(Group g) {
-    return g == Group::Dna || g == Group::Rna || g == Group::DnaRna;
+    return g == Group::Dna || g == Group::Rna || g == Group::DnaRna || g == Group::SDnaRna;
   }
 
   /// @brief Remove restraints referring to absent atoms.
@@ -964,13 +967,18 @@ inline ChemComp make_chemcomp_from_block(const cif::Block& block_) {
     plane.ids.push_back({1, row.str(1)});
   }
   for (auto row : block.find("_chem_comp_alias.",
-                             {"group", "atom_id", "atom_id_standard"})) {
+                             {"group", "?atom_id", "?atom_id_standard"})) {
     ChemComp::Group group = ChemComp::read_group(row.str(0));
     if (cc.aliases.empty() || cc.aliases.back().group != group) {
       cc.aliases.emplace_back();
       cc.aliases.back().group = group;
     }
-    cc.aliases.back().related.emplace_back(row.str(1), row.str(2));
+    if (row.has(1) && row.has2(2)) {
+      std::string a1 = row.str(1);
+      std::string a2 = row.str(2);
+      if (a1 != a2)
+        cc.aliases.back().related.emplace_back(std::move(a1), std::move(a2));
+    }
   }
 
   return cc;

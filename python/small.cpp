@@ -76,7 +76,7 @@ void add_small(nb::module_& m) {
     .def_rw("spacegroup_number", &SmallStructure::spacegroup_number)
     .def_rw("symops", &SmallStructure::symops)
     .def_rw("sites", &SmallStructure::sites)
-    .def_ro("atom_types", &SmallStructure::atom_types)
+    .def_ro("atom_types", &SmallStructure::atom_types, nb::rv_policy::copy)
     .def_rw("wavelength", &SmallStructure::wavelength)
     .def("add_site", [](SmallStructure& self, const SmallStructure::Site& site) {
         self.sites.push_back(site);

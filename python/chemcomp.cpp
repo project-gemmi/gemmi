@@ -155,7 +155,7 @@ void add_chemcomp(nb::module_& m) {
   restraintsplane
     .def(nb::init<>())
     .def_rw("label", &Restraints::Plane::label)
-    .def_rw("ids", &Restraints::Plane::ids)
+    .def_rw("ids", &Restraints::Plane::ids, nb::rv_policy::copy)
     .def_rw("esd", &Restraints::Plane::esd)
     .def("__repr__", [](const Restraints::Plane& self) {
         return "<gemmi.Restraints.Plane " + self.str() + ">";
@@ -191,6 +191,7 @@ void add_chemcomp(nb::module_& m) {
       .value("Dna",        ChemComp::Group::Dna)
       .value("Rna",        ChemComp::Group::Rna)
       .value("DnaRna",     ChemComp::Group::DnaRna)
+      .value("SDnaRna",    ChemComp::Group::SDnaRna)
       .value("Pyranose",   ChemComp::Group::Pyranose)
       .value("Ketopyranose", ChemComp::Group::Ketopyranose)
       .value("Furanose",   ChemComp::Group::Furanose)
