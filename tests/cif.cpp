@@ -2,12 +2,49 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <sstream>
+#include <gemmi/cif.hpp>
 #include <gemmi/read_cif.hpp>
 #include <gemmi/refln.hpp>     // for ReflnBlock
 #include <gemmi/intensit.hpp>  // for Intensities
 #include <gemmi/ddl.hpp>
 
 namespace cif = gemmi::cif;
+
+TEST_CASE("syntax check at loop boundaries") {
+  const std::string prefix = "data_x\nloop_\n_a\n"
+                             "1  2 0 0  915.6 3.686\r\n"
+                             "2  0 2 0  558.4 3.093\n";
+  std::string msg;
+  auto check = [&](const std::string& s) {
+    cif::pegtl::memory_input<> in(s, "loop");
+    return cif::try_parse(in, &msg);
+  };
+  CHECK(check(prefix + "abc_def 'two words' # comment\nstop_"));
+  CHECK(check(prefix + ";text\n;\n_tag 3"));
+  CHECK(check(prefix + "1 2 3"));
+  CHECK_FALSE(check(prefix + "'bad\n"));
+  CHECK_EQ(msg, "loop:6:4(" + std::to_string(prefix.size() + 4)
+                + "): unterminated 'string'");
+
+  // Exercise the 32-byte block loop (>=64-byte ordinary row without \r).
+  const std::string long_rows =
+      "data_x\nloop_\n_a\n"
+      "10 20 30 40 50 60 70 80 90 100 110 120 130 140 150 160 170 180 190 200\n"
+      "210 220 230 240 250 260 270 280 290 300 310 320 330 340 350 360 370 380\n";
+  CHECK(check(long_rows));
+  CHECK_FALSE(check(long_rows + "'unterminated\n"));
+  CHECK_EQ(msg, "loop:6:13(" + std::to_string(long_rows.size() + 13)
+                + "): unterminated 'string'");
+  // Non-ASCII UTF-8 and 0x7F must fall back to PEGTL rather than pass the fast scan.
+  CHECK_FALSE(check(long_rows + "caf\xC3\xA9\n"));
+  CHECK_FALSE(check(long_rows + "bad\x7F" "val\n"));
+
+  std::istringstream stream(prefix + "1 1 1    0    0   15 o    106.8   10.4"
+                            "       49.6   180.0   -0.01    0.00    0.00    0.00 \n");
+  cif::pegtl::istream_input<> in(stream, 16, "loop");
+  CHECK(cif::try_parse(in, &msg));
+}
 
 template<typename T> void check_with_two_elements(T duo) {
   typename T::const_iterator it;
