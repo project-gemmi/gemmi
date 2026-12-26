@@ -58,7 +58,8 @@ const option::Descriptor Usage[] = {
     "  -u, --unmerged  \tWrite unmerged MTZ file(s)." },
   { ReflnTo, 0, "", "refln-to", Cif2MtzArg::ModeChoice,
     "  --refln-to=MODE  \tRead refln category as: "
-    "normal, friedel (converts Fs to F+/F-), unmerged or auto (default)." },
+    "normal, friedel (converts Fs to F+/F-), unmerged or "
+    "auto (default; detects old-style anomalous and unmerged data)." },
   { Sort, 0, "", "sort", Arg::None,
     "  --sort  \tOrder reflections according to Miller indices." },
   { Asu, 0, "", "asu", Arg::AsuChoice,
@@ -147,6 +148,9 @@ void change_label_to_unique(gemmi::Mtz::Column &col) {
 }
 
 void add_columns_from_other_mtz(gemmi::Mtz& mtz, const gemmi::Mtz& mtz2) {
+  if (mtz.is_merged() != mtz2.is_merged())
+    gemmi::fail("cannot combine merged and unmerged data; "
+                "use --refln-to=normal or --unmerged");
   size_t ncol = mtz.columns.size();
   size_t ncol2 = mtz2.columns.size();
   if (ncol2 <= 3)  // no data apart from hkl

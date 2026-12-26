@@ -205,6 +205,42 @@ $ gemmi mtz2cif tests/5e5z.mtz -
             self.assertEqual(os.listdir(out_dir), ['.._.._x_y.mtz'])
             self.assertFalse(os.path.exists(os.path.join(tmp_dir, 'x:y.mtz')))
 
+    def test_cif2mtz_merged_and_unmerged(self):
+        header = """\
+data_%s
+_cell.length_a 50
+_cell.length_b 60
+_cell.length_c 70
+_cell.angle_alpha 90
+_cell.angle_beta 100
+_cell.angle_gamma 90
+_symmetry.space_group_name_H-M 'P 1 21 1'
+loop_
+_refln.index_h
+_refln.index_k
+_refln.index_l
+"""
+        text = (header % 'merged' + '_refln.F_meas_au\n_refln.F_meas_sigma_au\n'
+                '1 2 3 10 1\n2 0 1 7 1\n' +
+                header % 'unmerged' + '_refln.intensity_meas\n_refln.intensity_sigma\n'
+                '1 2 3 100 10\n1 2 3 110 11\n2 0 1 50 5\n')
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cif_path = os.path.join(tmp_dir, 'in.cif')
+            mtz_path = os.path.join(tmp_dir, 'out.mtz')
+            with open(cif_path, 'w') as f:
+                f.write(text)
+            args = [GEMMI_PROGRAM, 'cif2mtz', cif_path, mtz_path]
+            for blocks in ['-B1', '-B2'], ['-B2', '-B1']:
+                p = subprocess.run(args + blocks, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+                self.assertEqual(p.returncode, 1)
+                self.assertIn(b'ERROR: cannot combine merged and unmerged data',
+                              p.stdout)
+                self.assertFalse(os.path.exists(mtz_path))
+            subprocess.check_output(args + ['-B1', '-B2', '--refln-to=normal'],
+                                    stderr=subprocess.STDOUT)
+            self.assertTrue(os.path.exists(mtz_path))
+
     def test_contacts_4oz7(self):
         self.do('''\
 $ gemmi contact --maxdist=2.5 --ignore=4 tests/4oz7.pdb

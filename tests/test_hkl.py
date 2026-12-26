@@ -406,6 +406,149 @@ class TestConversion(unittest.TestCase):
         self.assertAlmostEqual(d3['HLC'], 1.53099, delta=1e-5)
         self.assertAlmostEqual(d3['HLD'], 4.64824, delta=1e-5)
 
+    @staticmethod
+    def make_old_style_rblock(rows, values=('intensity_meas', 'intensity_sigma'),
+                              hm='P 1 21 1', wavelengths=(0.98,)):
+        # each row: crystal_id wavelength_id scale_group_code h k l values...
+        tags = ['crystal_id', 'wavelength_id', 'scale_group_code',
+                'index_h', 'index_k', 'index_l'] + list(values)
+        text = '\n'.join(
+            ['data_test',
+             '_cell.length_a 50', '_cell.length_b 60', '_cell.length_c 70',
+             '_cell.angle_alpha 90', '_cell.angle_beta 90',
+             '_cell.angle_gamma 90',
+             "_symmetry.space_group_name_H-M '%s'" % hm,
+             'loop_',
+             '_diffrn_radiation_wavelength.id',
+             '_diffrn_radiation_wavelength.wavelength'] +
+            ['%d %g' % (n, w) for n, w in enumerate(wavelengths, start=1)] +
+            ['loop_'] + ['_refln.' + tag for tag in tags] + rows)
+        (rblock,) = gemmi.as_refln_blocks(gemmi.cif.read_string(text))
+        return rblock
+
+    # (-1 2 -3) is equivalent to (1 2 3) in P 1 21 1
+    UNMERGED_ROWS = ['1 1 1 1 2 3 100 10', '1 1 1 1 2 3 110 11',
+                     '1 1 1 -1 2 -3 90 9',
+                     '1 1 1 2 0 1 50 5', '1 1 1 2 0 1 55 6']
+
+    def test_unmerged_data_in_refln(self):
+        # Some SF mmCIF files (e.g. 1VLY and 3E0Z) have unmerged data
+        # in _refln, with "old-style" tags only.
+        rows = self.UNMERGED_ROWS
+        cif2mtz = gemmi.CifToMtz()
+        messages = []
+        mtz = cif2mtz.auto_convert_block_to_mtz(
+            self.make_old_style_rblock(rows), messages.append)
+        # only unmerged MTZ has batches
+        self.assertTrue(mtz.batches)
+        self.assertEqual(mtz.nreflections, 5)
+        self.assertEqual([col.label for col in mtz.columns],
+                         ['H', 'K', 'L', 'M/ISYM', 'BATCH', 'I', 'SIGI'])
+        self.assertEqual(messages, ['Note: data in test is read as unmerged'
+                                    ' (5 HKLs, 2 unique under symmetry).'])
+
+        # mode 'n' writes merged MTZ, as before
+        messages = []
+        mtz = cif2mtz.auto_convert_block_to_mtz(
+            self.make_old_style_rblock(rows), messages.append, mode='n')
+        self.assertFalse(mtz.batches)
+        self.assertEqual(mtz.nreflections, 5)
+        self.assertEqual(messages, [])
+
+        # if other tags are present, the data is not converted, only a warning
+        messages = []
+        values = ['intensity_meas', 'intensity_sigma', 'F_calc']
+        mtz = cif2mtz.auto_convert_block_to_mtz(
+            self.make_old_style_rblock([row + ' 7.0' for row in rows], values),
+            messages.append)
+        self.assertFalse(mtz.batches)
+        self.assertEqual(messages, ['Warning: in test, out of 5 HKLs,'
+                                    ' only 2 are unique under symmetry'])
+
+    def test_unmerged_data_in_refln_wavelength(self):
+        def get_wavelengths(mtz):
+            self.assertTrue(mtz.batches)
+            self.assertEqual(len(mtz.datasets), 2)
+            return [mtz.datasets[1].wavelength] + [b.wavelength for b in mtz.batches]
+
+        rblock = self.make_old_style_rblock(self.UNMERGED_ROWS)
+        cif2mtz = gemmi.CifToMtz()
+        for w in get_wavelengths(cif2mtz.auto_convert_block_to_mtz(rblock)):
+            self.assertAlmostEqual(w, 0.98, delta=1e-6)
+        cif2mtz.force_unmerged = True
+        for w in get_wavelengths(cif2mtz.convert_block_to_mtz(rblock)):
+            self.assertAlmostEqual(w, 0.98, delta=1e-6)
+        cif2mtz.wavelength = 1.5
+        for w in get_wavelengths(cif2mtz.convert_block_to_mtz(rblock)):
+            self.assertAlmostEqual(w, 1.5, delta=1e-6)
+        cif2mtz.force_unmerged = False
+        for w in get_wavelengths(cif2mtz.auto_convert_block_to_mtz(rblock)):
+            self.assertAlmostEqual(w, 1.5, delta=1e-6)
+        mtz = cif2mtz.convert_block_to_mtz(rblock)
+        self.assertFalse(mtz.batches)
+        self.assertAlmostEqual(mtz.datasets[1].wavelength, 1.5, delta=1e-6)
+
+        # which of the two wavelengths was used is not known
+        rblock = self.make_old_style_rblock(self.UNMERGED_ROWS,
+                                            wavelengths=(0.98, 1.1))
+        mtz = gemmi.CifToMtz().auto_convert_block_to_mtz(rblock)
+        self.assertEqual(get_wavelengths(mtz), [0, 0])
+
+    def test_merged_data_similar_to_unmerged(self):
+        # HKLs repeat under symmetry, but it isn't unmerged data
+        def check(rblock, labels, nunique, hint=True):
+            nrow = rblock.default_loop.length()
+            messages = []
+            mtz = gemmi.CifToMtz().auto_convert_block_to_mtz(rblock, messages.append)
+            self.assertFalse(mtz.batches)
+            self.assertEqual(mtz.nreflections, nrow)
+            self.assertEqual(mtz.column_labels(), ['H', 'K', 'L'] + labels)
+            expected = ['Warning: in test, out of %d HKLs, only %d are unique'
+                        ' under symmetry' % (nrow, nunique)]
+            if hint:
+                expected.append('Possibly unmerged data - '
+                                'you may use option --refln-to=unmerged')
+            self.assertEqual(messages, expected)
+
+        def check_unmerged(rblock):
+            mtz = gemmi.CifToMtz().auto_convert_block_to_mtz(rblock)
+            self.assertTrue(mtz.batches)
+
+        # no intensities
+        check(self.make_old_style_rblock(['1 1 1 1 2 3 o', '1 1 1 1 2 3 o'],
+                                         values=['status']),
+              ['FreeR_flag'], 1, hint=False)
+
+        # old-style anomalous data with both mates of a centric reflection
+        rows = ['1 1 1 1 2 3 100 10', '1 1 1 -1 -2 -3 110 11',
+                '1 1 1 1 2 0 50 5', '1 1 1 -1 -2 0 55 6']
+        ortho = 'P 21 21 21'
+        check(self.make_old_style_rblock(rows, hm=ortho), ['IMEAN', 'SIGIMEAN'], 2)
+        # a pair of mates and one more observation
+        for hkl in '1 2 0', '-1 -2 0', '1 -2 0':
+            check_unmerged(self.make_old_style_rblock(
+                rows + ['1 1 1 %s 60 6' % hkl], hm=ortho))
+        # equivalent, but not Friedel mates
+        check_unmerged(self.make_old_style_rblock(
+            rows[:3] + ['1 1 1 1 -2 0 55 6'], hm=ortho))
+
+        # two or more merged datasets in one loop
+        for second in '2 1 1', '1 2 1', '1 1 2':
+            rows = [ids + hkl_val for ids in ('1 1 1', second)
+                    for hkl_val in (' 1 2 3 100 10', ' 2 0 1 50 5')]
+            check(self.make_old_style_rblock(rows), ['IMEAN', 'SIGIMEAN'], 2)
+            check_unmerged(self.make_old_style_rblock(
+                rows + [second + ' 1 2 3 110 11']))
+
+        # rows without observations
+        rows = ['1 1 1 1 2 3 o 100 10', '1 1 1 -1 2 -3 x ? ?',
+                '1 1 1 2 0 1 o 50 5', '1 1 1 2 0 1 x . .']
+        values = ['status', 'intensity_meas', 'intensity_sigma']
+        check(self.make_old_style_rblock(rows, values),
+              ['FreeR_flag', 'IMEAN', 'SIGIMEAN'], 2)
+        check_unmerged(self.make_old_style_rblock(
+            rows + ['1 1 1 1 2 3 o 110 11'], values))
+
     # flake8: noqa: E501
     def test_history_parsing(self):
         h1 = ['From AIMLESS, version 0.8.2, run on  1/ 3/2025 at 17:08:11',
