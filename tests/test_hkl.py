@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+import math
 import os
 import unittest
 import gemmi
@@ -501,20 +502,22 @@ class TestReciprocalGrid(unittest.TestCase):
             self.assertEqual(m2.array.shape, tuple(size))
             compare_maps(self, m2, arr, atol=1e-5)
 
+    @unittest.skipIf(numpy is None, 'requires NumPy')
     def test_ensure_asu_phase_wrap(self):
         mtz = gemmi.Mtz(with_base=True)
         mtz.spacegroup = gemmi.find_spacegroup_by_name('P 1')
         mtz.set_cell_for_all(gemmi.UnitCell(10, 10, 10, 90, 90, 90))
-        mtz.add_dataset('HKL_base')
         mtz.add_column('PHI', 'P')
-        mtz.set_data([[-1, 0, 0, 1e-6],
-                      [-2, 0, 0, 0.0],
-                      [-3, 0, 0, float('nan')]])
+        mtz.set_data(numpy.array([[-1, 0, 0, 1e-6],
+                                  [-2, 0, 0, 0.0],
+                                  [-3, 0, 0, float('nan')]],
+                                 dtype=numpy.float32))
         mtz.ensure_asu()
         phi_col = list(mtz.column_with_label('PHI'))
         self.assertEqual(phi_col[0], 0.0)
         self.assertEqual(phi_col[1], 0.0)
-        self.assertTrue(phi_col[2] != phi_col[2])  # NaN preserved
+        self.assertEqual(math.copysign(1.0, phi_col[1]), 1.0)
+        self.assertTrue(math.isnan(phi_col[2]))
 
 if __name__ == '__main__':
     unittest.main()
