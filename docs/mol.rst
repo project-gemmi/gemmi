@@ -1553,9 +1553,9 @@ Gemmi stores SEQADV records (mmCIF ``_struct_ref_seq_dif``) in
 ``Structure.seqadv``. PDB has no field for the mmCIF label sequence number,
 row ordinal or alignment ID. When writing mmCIF from PDB, the alignment ID
 is set only if the strand, database and accession identify one output DBREF
-alignment. When writing PDB, a field that does not fit its fixed columns
-(for example a comment longer than 21 characters) raises an error rather
-than silently truncating the annotation.
+alignment. When writing PDB, an overlong comment is truncated to its
+21 columns. A row whose identifier fields do not fit their fixed columns
+is omitted rather than writing a different identifier.
 
 Alternative cross-referencing is available from the SIFTS project,
 which has been run in the EBI (PDBe) since 2000. According to the

@@ -766,7 +766,6 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
   }
 
   // DBREF[12], SEQADV, SEQRES
-  size_t skipped_seqadv = 0;
   if (opt.seqres_records) {
     std::vector<const Entity*> entity_list;
     size_t n_chains = st.models.empty() ? 0 : st.models[0].chains.size();
@@ -834,19 +833,18 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
         }
       }
     // SEQADV is a header record; it need not refer to a modelled residue.
-    // It is an annotation: like MODRES, a value that does not fit its fixed
-    // columns is truncated rather than refusing to write the file.
+    // It is an annotation: an overlong comment is truncated, but an
+    // identifier that does not fit would name a different record, so omit
+    // that row rather than silently truncating it.
     for (const SeqAdv& adv : st.seqadv) {
-      // A truncated chain name or insertion code would name a different
-      // residue, so such a row is omitted instead (REMARK 5 follows).
-      if (adv.chain_name.size() > 2 || adv.ins_code.size() > 1) {
-        ++skipped_seqadv;
+      if (adv.entry_id.size() > 4 || adv.mon_id.size() > 3 ||
+          adv.chain_name.size() > 2 || adv.auth_seq_num.size() > 4 ||
+          adv.ins_code.size() > 1 || adv.db_name.size() > 4 ||
+          adv.db_accession.size() > 9 || adv.db_mon_id.size() > 3 ||
+          adv.db_seq_num.size() > 5) {
         continue;
       }
-      // The comment is upper-cased by the MODRES-style writer below.
-      std::string upper_details(adv.details);
-      for (char& c : upper_details)
-        if (c >= 'a' && c <= 'z') c -= 0x20;
+      // Only the comment is upper-cased; identifiers keep their case.
       // The WRITELN macro above pads short output with spaces; do the same
       // by hand so the fixed-width record is exactly 80 columns.
       char buf2[81] = {0};
@@ -856,10 +854,10 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
               adv.chain_name.c_str(), adv.auth_seq_num.c_str(),
               adv.ins_code.c_str(), adv.db_name.c_str(),
               adv.db_accession.c_str(), adv.db_mon_id.c_str(),
-              adv.db_seq_num.c_str(), upper_details.c_str());
+              adv.db_seq_num.c_str(), adv.details.c_str());
       if (n < 80)
         std::memset(buf2 + n, ' ', 80 - n);
-      for (int i = 7; i != 80; ++i)   // same upper-casing as MODRES
+      for (int i = 49; i != 70; ++i)  // comment columns only
         if (buf2[i] >= 'a' && buf2[i] <= 'z') buf2[i] -= 0x20;
       buf2[80] = '\n';
       os.write(buf2, 81);
@@ -905,9 +903,8 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
         if (buf[i_] >= 'a' && buf[i_] <= 'z') buf[i_] -= 0x20;
       os.write(buf, 81);
     }
-    if (skipped_seqadv != 0)
-      WRITELN("REMARK   5 %zu SEQADV RECORD COULD NOT BE WRITTEN BECAUSE",
-              skipped_seqadv);
+
+    // HET
     if (!st.models.empty()) {
       auto full_ccd_code = [&](const std::string& name) -> std::string {
         for (const auto& mapping : st.shortened_ccd_codes)

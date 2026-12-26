@@ -1395,7 +1395,8 @@ aln1 ref_a 1 1 3 3 1 1
         again = gemmi.make_structure_from_block(block)
         self.assertEqual([s for s in again.make_pdb_string().splitlines()
                           if s.startswith('SEQADV')],
-                         [rows[0].upper().ljust(80), rows[1].ljust(80)])
+                         ['SEQADV Z9ZZ X01 Q   -3K TEST TEST00001 X02     0 ARCHIVE NOTE'.ljust(80),
+                          rows[1].ljust(80)])
 
     def test_struct_ref_seq_dif_to_pdb(self):
         # Deliberately distinct author, label and database positions.
@@ -1450,7 +1451,7 @@ TER
 
     def test_seqadv_field_limits(self):
         # An overlong comment is truncated, not an error (MODRES behaves the
-        # same way), and a comment that does not fit is upper-cased.
+        # same way), and only the comment columns are upper-cased.
         block = gemmi.cif.read_string('''data_test
 _struct_ref_seq_dif.align_id ?
 _struct_ref_seq_dif.details 'Too long for a PDB comment'
@@ -1470,10 +1471,10 @@ _struct_ref_seq_dif.details 'Too long for a PDB comment'
         self.assertFalse(block.find_mmcif_category('_struct_ref_seq_dif.'))
 
     def test_seqadv_unrepresentable_row_skipped(self):
-        # A chain name wider than the fixed columns would name a different
-        # residue if truncated, so the row is omitted (with a REMARK 5) while
-        # the rest of the file is still written. Only mmCIF input can produce
-        # such a row: the PDB reader itself stops at two columns.
+        # An identifier wider than its fixed columns would name a different
+        # record if truncated, so the row is omitted silently while the rest
+        # of the file is still written. Only mmCIF input can produce such a
+        # row: the PDB reader itself stops at the fixed column widths.
         block = gemmi.cif.read_string('''data_test
 loop_
 _struct_ref_seq_dif.align_id
@@ -1485,15 +1486,18 @@ _struct_ref_seq_dif.pdbx_seq_db_name
 _struct_ref_seq_dif.pdbx_seq_db_accession_code
 _struct_ref_seq_dif.details
 _struct_ref_seq_dif.pdbx_ordinal
-? Z9ZZ X01 Q     10 TEST T00000001 'note A' 1
+? Z9ZZ X01 q     10 TEST T00000001 'note A' 1
 ? Z9ZZ X03 QLONG 10 TEST T00000001 'note B' 2
+? Z9ZZ X03 Q     10000 TEST T00000001 'note C' 3
+? Z9ZZ X03 Q     10 TEST T000000001 'note D' 4
 ''')[0]
         st = gemmi.make_structure_from_block(block)
         pdb = st.make_pdb_string()
         out = [s for s in pdb.splitlines() if s.startswith('SEQADV')]
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0][:22], 'SEQADV Z9ZZ X01 Q   10')
-        self.assertIn('REMARK   5 1 SEQADV RECORD', pdb)
+        self.assertEqual(out[0][:22], 'SEQADV Z9ZZ X01 q   10')
+        self.assertEqual(out[0][49:70], 'NOTE A'.ljust(21))
+        self.assertNotIn('REMARK   5', pdb)
 
     def test_seqadv_rename_sync(self):
         # rename_chain/rename_residues keep SEQADV in sync; shorten_ccd_codes()
