@@ -199,7 +199,7 @@ class TestContactSearch(unittest.TestCase):
         results = cs.find_contacts(ns)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].image_idx, 1)
-        self.assertLess(results[0].dist_sq, 1e-25)
+        self.assertLess(results[0].dist, 1e-12)
 
 
 if __name__ == '__main__':
