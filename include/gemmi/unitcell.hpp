@@ -87,7 +87,11 @@ struct Fractional : Vec3 {
   /// Subtracts floor of each component to bring into primary unit cell.
   /// @return Wrapped fractional coordinates.
   Fractional wrap_to_unit() const {
-    return {x - std::floor(x), y - std::floor(y), z - std::floor(z)};
+    auto wrap1 = [](double v) {
+      double u = v - std::floor(v);
+      return u >= 1.0 ? 0.0 : u;
+    };
+    return {wrap1(x), wrap1(y), wrap1(z)};
   }
   /// @brief Wrap coordinates to (-0.5, 0.5].
   /// Subtracts nearest integer to bring close to origin (for distances).

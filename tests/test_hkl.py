@@ -501,5 +501,20 @@ class TestReciprocalGrid(unittest.TestCase):
             self.assertEqual(m2.array.shape, tuple(size))
             compare_maps(self, m2, arr, atol=1e-5)
 
+    def test_ensure_asu_phase_wrap(self):
+        mtz = gemmi.Mtz(with_base=True)
+        mtz.spacegroup = gemmi.find_spacegroup_by_name('P 1')
+        mtz.set_cell_for_all(gemmi.UnitCell(10, 10, 10, 90, 90, 90))
+        mtz.add_dataset('HKL_base')
+        mtz.add_column('PHI', 'P')
+        mtz.set_data([[-1, 0, 0, 1e-6],
+                      [-2, 0, 0, 0.0],
+                      [-3, 0, 0, float('nan')]])
+        mtz.ensure_asu()
+        phi_col = list(mtz.column_with_label('PHI'))
+        self.assertEqual(phi_col[0], 0.0)
+        self.assertEqual(phi_col[1], 0.0)
+        self.assertTrue(phi_col[2] != phi_col[2])  # NaN preserved
+
 if __name__ == '__main__':
     unittest.main()

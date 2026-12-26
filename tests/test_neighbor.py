@@ -169,6 +169,38 @@ class TestContactSearch(unittest.TestCase):
                             or r.partner1.chain is not r.partner2.chain
                             for r in results))
 
+    def test_periodic_boundary_seam_near_zero(self):
+        # Regression test: -x in [-eps/2, 0) previously wrapped to 1.0 in
+        # Fractional::wrap_to_unit(), placing Mark::pos at frac.x=1.0 while
+        # grid.index_n(int(1.0 * grid.nu), ...) stored it in subcell 0.
+        st = gemmi.Structure()
+        st.spacegroup_hm = 'P -1'
+        st.cell = gemmi.UnitCell(10.0, 11.0, 12.0, 90.0, 102.0, 90.0)
+        st.setup_cell_images()
+        model = gemmi.Model(1)
+        chain = gemmi.Chain('A')
+        res = gemmi.Residue()
+        res.name = 'ZN'
+        res.seqid = gemmi.SeqId('1')
+        atom = gemmi.Atom()
+        atom.name = 'ZN'
+        atom.element = gemmi.Element('Zn')
+        atom.pos = st.cell.orthogonalize(gemmi.Fractional(3e-17, 0.5, 0.5))
+        atom.occ = 0.5
+        res.add_atom(atom)
+        chain.add_residue(res)
+        model.add_chain(chain)
+        st.add_model(model)
+
+        ns = gemmi.NeighborSearch(st[0], st.cell, 3.0).populate()
+        cs = gemmi.ContactSearch(0.4)
+        cs.ignore = gemmi.ContactSearch.Ignore.SameAsu
+        cs.special_pos_cutoff_sq = 0.0
+        results = cs.find_contacts(ns)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].image_idx, 1)
+        self.assertLess(results[0].dist_sq, 1e-25)
+
 
 if __name__ == '__main__':
     unittest.main()

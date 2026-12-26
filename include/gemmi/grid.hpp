@@ -710,8 +710,13 @@ struct Grid : GridBase<T> {
   /// @return Fractional part in [0, 1)
   static double grid_modulo(double x, int n, int* iptr) {
     double f = std::floor(x);
+    double r = x - f;
+    if (r >= 1.0) {
+      f += 1.0;
+      r = 0.0;
+    }
     *iptr = modulo((int)f, n);
-    return x - f;
+    return r;
   }
 
   /// @brief Trilinear interpolation at a grid coordinate.

@@ -14,13 +14,16 @@ namespace {
 
 double wrap_degrees(double phi) {
   if (phi >= 0 && phi < 360.)
-    return phi;
-  return phi - std::floor(phi / 360.) * 360.;
+    return phi + 0.;
+  phi -= std::floor(phi / 360.) * 360.;
+  return phi >= 360. ? 0. : phi;
 }
 
 void shift_phase(float& phi, double shift, bool negate=false) {
   double phi_ = phi + deg(shift);
   phi = float(wrap_degrees(negate ? -phi_ : phi_));
+  if (phi == 360.f)
+    phi = 0.f;
 }
 
 // apply phase shift to Hendrickson–Lattman coefficients HLA, HLB, HLC and HLD

@@ -81,7 +81,7 @@ inline int iround(double d) { return static_cast<int>(std::round(d)); }
 inline double angle_abs_diff(double a, double b, double full=360.0) {
   double d = std::fabs(a - b);
   if (d > full)
-    d -= std::floor(d / full) * full;
+    return std::fabs(std::remainder(d, full));
   return std::min(d, full - d);
 }
 

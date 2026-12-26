@@ -223,6 +223,14 @@ class TestUnitCell(unittest.TestCase):
         self.assertTrue(isinstance(result, gemmi.UnitCell))
         self.assertEqual(cell.parameters, result.parameters)
 
+    def test_wrap_to_unit_near_zero(self):
+        for v in (-1e-18, -1e-17, -1e-16, -0.0, 0.0, 1.0):
+            w = gemmi.Fractional(v, -2.7755575615628914e-17, 0.5).wrap_to_unit()
+            self.assertGreaterEqual(w.x, 0.0)
+            self.assertLess(w.x, 1.0)
+            self.assertEqual(w.y, 0.0)
+            self.assertEqual(w.z, 0.5)
+
 class TestAngles(unittest.TestCase):
     def test_dihedral_special_cases(self):
         a = gemmi.Position(random(), random(), random())
