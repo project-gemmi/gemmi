@@ -13,11 +13,10 @@
 
 namespace gemmi {
 
-/// @brief Control which mmCIF data groups to write to the output.
+/// @brief Control which mmCIF data groups to write and how to format them.
 ///
 /// This struct uses bit-fields to selectively enable/disable writing of
-/// individual data blocks and categories in mmCIF output. Each member
-/// corresponds to a major category in the PDBx/mmCIF dictionary.
+/// individual categories and columns in mmCIF output.
 struct MmcifOutputGroups {
   /// @brief Write atom site coordinates (_atom_site category).
   bool atoms:1;
@@ -87,6 +86,8 @@ struct MmcifOutputGroups {
   bool group_pdb:1;
   /// @brief Write authentic atom and component IDs (_atom_site.auth_atom_id and auth_comp_id).
   bool auth_all:1;
+  /// @brief Round-trip finite atom coordinates, occupancy, B and emitted U values.
+  bool exact_numbers : 1;
   /// @brief Numbering of symmetry operations in symmetry codes (_struct_conn)
   /// and in the list of operations (_symmetry_equiv). The list is written for
   /// crystal structures with _struct_conn (conn), or with symmetry if the block
@@ -104,7 +105,7 @@ struct MmcifOutputGroups {
       struct_biol(all), assembly(all), conn(all), cis(all), modres(all),
       struct_site(all),
       scale(all), atom_type(all), entity_poly_seq(all), tls(all),
-      software(all), group_pdb(all), auth_all(false) {}
+      software(all), group_pdb(all), auth_all(false), exact_numbers(false) {}
 };
 
 /// @brief Populate an existing mmCIF block with data from a Structure.

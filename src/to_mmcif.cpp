@@ -99,9 +99,8 @@ std::string site_details_or_fallback(const StructSite& site) {
   return std::string();
 }
 
-
-void add_cif_atoms(const Structure& st, cif::Block& block,
-                   bool use_group_pdb, bool auth_all) {
+void add_cif_atoms(const Structure& st, cif::Block& block, bool use_group_pdb,
+                   bool auth_all, bool exact_numbers) {
   // atom list
   cif::Loop& atom_loop = block.init_mmcif_loop("_atom_site.", {
       "id",
@@ -149,6 +148,10 @@ void add_cif_atoms(const Structure& st, cif::Block& block,
   if (st.has_d_fraction)
     atom_loop.tags.emplace_back("_atom_site.ccp4_deuterium_fraction");
 
+  auto number = [exact_numbers](auto value) {
+    return exact_numbers ? to_str_exact(value) : to_str(value);
+  };
+
   std::vector<std::string>& vv = atom_loop.values;
   vv.reserve(atom_site_count * atom_loop.tags.size());
   std::vector<std::tuple<int, int, const Atom*>> aniso;
@@ -176,11 +179,11 @@ void add_cif_atoms(const Structure& st, cif::Block& block,
           vv.emplace_back(entity_id);
           vv.emplace_back(label_seq_id);
           vv.emplace_back(pdbx_icode(res));
-          vv.emplace_back(to_str(atom.pos.x));
-          vv.emplace_back(to_str(atom.pos.y));
-          vv.emplace_back(to_str(atom.pos.z));
-          vv.emplace_back(to_str(atom.occ));
-          vv.emplace_back(to_str(atom.b_iso));
+          vv.emplace_back(number(atom.pos.x));
+          vv.emplace_back(number(atom.pos.y));
+          vv.emplace_back(number(atom.pos.z));
+          vv.emplace_back(number(atom.occ));
+          vv.emplace_back(number(atom.b_iso));
           vv.emplace_back(atom.charge == 0 ? "?" : std::to_string(atom.charge));
           if (auth_all) {
             size_t atom_name_idx = vv.size() - 13;
@@ -216,12 +219,8 @@ void add_cif_atoms(const Structure& st, cif::Block& block,
       aniso_val.emplace_back(std::to_string(std::get<0>(a)));
       const Atom* atom = std::get<2>(a);
       aniso_val.emplace_back(atom->element.uname());
-      aniso_val.emplace_back(to_str(atom->aniso.u11));
-      aniso_val.emplace_back(to_str(atom->aniso.u22));
-      aniso_val.emplace_back(to_str(atom->aniso.u33));
-      aniso_val.emplace_back(to_str(atom->aniso.u12));
-      aniso_val.emplace_back(to_str(atom->aniso.u13));
-      aniso_val.emplace_back(to_str(atom->aniso.u23));
+      for (float u : atom->aniso.elements_pdb())
+        aniso_val.emplace_back(number(u));
       if (st.models.size() > 1)
         aniso_loop.values.push_back(std::to_string(std::get<1>(a)));
     }
@@ -1401,7 +1400,7 @@ void update_mmcif_block(const Structure& st, cif::Block& block, MmcifOutputGroup
   }
 
   if (groups.atoms)
-    add_cif_atoms(st, block, groups.group_pdb, groups.auth_all);
+    add_cif_atoms(st, block, groups.group_pdb, groups.auth_all, groups.exact_numbers);
 
   if (groups.tls && st.meta.get_tls_groups() != nullptr) {
     // pdbx_refine_id doesn't make sense here, but it's required
@@ -1503,7 +1502,8 @@ void add_minimal_mmcif_data(const Structure& st, cif::Block& block) {
   write_cell_parameters(st.cell, cell_span);
   block.set_pair("_symmetry.space_group_name_H-M", cif::quote(st.spacegroup_hm));
   write_ncs_oper(st, block);
-  add_cif_atoms(st, block, /*use_group_pdb=*/false, /*auth_all=*/false);
+  add_cif_atoms(st, block, /*use_group_pdb=*/false, /*auth_all=*/false,
+                /*exact_numbers=*/false);
 }
 
 } // namespace gemmi

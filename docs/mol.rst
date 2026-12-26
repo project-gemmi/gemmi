@@ -1037,6 +1037,33 @@ The first three lines of the previous example can be replaced with:
 
   >>> groups = gemmi.MmcifOutputGroups(False, cell=True, atoms=True)
 
+By default, Gemmi writes Cartesian coordinates with up to nine significant
+digits and occupancy, isotropic B and anisotropic U values with up to six.
+Set `exact_numbers` to recover the stored finite values exactly when reading
+the resulting mmCIF or mmJSON with Gemmi under round-to-nearest arithmetic.
+This covers `Cartn_x`, `Cartn_y`, `Cartn_z`, `occupancy`, `B_iso_or_equiv` and
+all six U components of emitted `_atom_site_anisotrop` records.
+
+Where available, floating-point `std::to_chars` supplies a shortest round-trip
+representation. Other platforms may use more digits. This option does not
+change which records are written, how nonfinite values are formatted, or
+how PDB files are written.
+
+.. tab:: C++
+
+    .. code-block:: cpp
+
+      gemmi::MmcifOutputGroups groups(true);
+      groups.exact_numbers = true;
+      auto doc = gemmi::make_mmcif_document(structure, groups);
+
+.. tab:: Python
+
+    .. code-block:: python
+
+      groups = gemmi.MmcifOutputGroups(True, exact_numbers=True)
+      doc = structure.make_mmcif_document(groups)
+
 We also have a convenience function `make_mmcif_headers()` that writes everything except
 the list of atoms (categories `_atom_site` and `_atom_site_anisotrop`).
 These two calls are equivalent:

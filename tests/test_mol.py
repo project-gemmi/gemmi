@@ -1967,5 +1967,31 @@ CONECT    8    7
         for cra in st_modified[0].all():
             self.assertAlmostEqual(cra.atom.b_iso, 20.0, places=1)
 
+
+class TestExactNumbers(unittest.TestCase):
+    def test_round_trip_precision(self):
+        st = gemmi.read_pdb_string(
+            "ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00  0.00           C  \n"
+        )
+        atom = st[0][0][0][0]
+        atom.pos.x = 1.0000000000000002
+        atom.occ = 0.5000000596046448
+        atom.b_iso = 20.000001907348633
+        atom.aniso = gemmi.SMat33f(0.12345678, 0.23456789, 0.34567891, -0.012345678, 0.04, 0.05)
+        groups = gemmi.MmcifOutputGroups(True)
+        self.assertFalse(groups.exact_numbers)
+        self.assertFalse(gemmi.MmcifOutputGroups(False).exact_numbers)
+        groups.exact_numbers = True
+        kwargs_groups = gemmi.MmcifOutputGroups(True, exact_numbers=True)
+        doc = st.make_mmcif_document(groups)
+        self.assertEqual(doc.as_string(), st.make_mmcif_document(kwargs_groups).as_string())
+        for parsed in (gemmi.cif.read_string(doc.as_string()),
+                       gemmi.cif.read_mmjson_string(doc.as_json(mmjson=True))):
+            restored = gemmi.make_structure_from_block(parsed.sole_block())[0][0][0][0]
+            self.assertEqual(restored.pos.x, atom.pos.x)
+            self.assertEqual(restored.occ, atom.occ)
+            self.assertEqual(restored.b_iso, atom.b_iso)
+            self.assertEqual(restored.aniso.elements_pdb(), atom.aniso.elements_pdb())
+
 if __name__ == '__main__':
     unittest.main()
