@@ -157,6 +157,8 @@ struct NeighborSearch {
   }
 
   /// @brief Iterate over all grid cells within k cells of a position.
+  /// In directions in which the unit cell is narrower than radius_specified,
+  /// more cells are visited, to always cover the distance k*radius_specified.
   /// @tparam Func Callable type with signature void(std::vector<Mark>&, const Fractional&).
   /// @param pos Cartesian position.
   /// @param func Function to call for each cell, receiving the Marks and fractional coordinates.
@@ -450,12 +452,23 @@ void NeighborSearch::for_each_cell(const Position& pos, const Func& func, int k)
   Fractional fr = grid.unit_cell.fractionalize(pos);
   if (use_pbc)
     fr = fr.wrap_to_unit();
-  int u0 = int(fr.x * grid.nu) - k;
-  int v0 = int(fr.y * grid.nv) - k;
-  int w0 = int(fr.z * grid.nw) - k;
-  int uend = u0 + 2 * k + 1;
-  int vend = v0 + 2 * k + 1;
-  int wend = w0 + 2 * k + 1;
+  int ku = k, kv = k, kw = k;
+  if (use_pbc) {
+    // Grid cells are not narrower than radius_specified, except when the unit
+    // cell itself is narrower. Then more than k cells are needed.
+    auto min_k = [&](int n, double inv_width) {
+      return n > 1 ? k : std::max(k, (int) std::ceil(k * radius_specified * inv_width));
+    };
+    ku = min_k(grid.nu, grid.unit_cell.ar);
+    kv = min_k(grid.nv, grid.unit_cell.br);
+    kw = min_k(grid.nw, grid.unit_cell.cr);
+  }
+  int u0 = int(fr.x * grid.nu) - ku;
+  int v0 = int(fr.y * grid.nv) - kv;
+  int w0 = int(fr.z * grid.nw) - kw;
+  int uend = u0 + 2 * ku + 1;
+  int vend = v0 + 2 * kv + 1;
+  int wend = w0 + 2 * kw + 1;
   if (use_pbc) {
     auto shift = [](int j, int n) {
       if (j < 0)

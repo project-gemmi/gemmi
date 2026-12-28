@@ -101,6 +101,22 @@ class TestNeighborSearch(unittest.TestCase):
             image3 = st.cell.find_nearest_pbc_image(point, point, 3)
             self.assertEqual(image3.symmetry_code(), '4_355')
 
+    def test_unit_cell_narrower_than_radius(self):
+        # steric zipper, b=4.777A
+        st = gemmi.read_structure(full_path('5wkd.pdb'))
+        atom = st[0].sole_residue('A', gemmi.SeqId('303')).sole_atom('CA')
+        counts = []
+        # the result must not depend on the radius for which bins are optimized
+        for max_radius in [2, 10]:
+            ns = gemmi.NeighborSearch(st[0], st.cell, max_radius).populate()
+            marks = ns.find_neighbors(atom, min_dist=0.1, max_dist=10)
+            self_images = [m for m in marks if m.image_idx == 0 and
+                           m.to_cra(st[0]).atom.serial == atom.serial]
+            # y-2b, y-b, y+b, y+2b
+            self.assertEqual(len(self_images), 4)
+            counts.append(len(marks))
+        self.assertEqual(counts[0], counts[1])
+
     def test_get_nearby_sym_ops(self):
         st = gemmi.read_structure(full_path('4oz7.pdb'))
         point = gemmi.Selection(
