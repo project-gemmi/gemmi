@@ -32,6 +32,8 @@ class TestElem(unittest.TestCase):
 
     def test_properties(self):
         self.assertEqual(Element('K').vdw_r, 2.75)
+        self.assertAlmostEqual(Element('Lu').covalent_r, 1.87, delta=1e-6)
+        self.assertAlmostEqual(Element('Hf').covalent_r, 1.75, delta=1e-6)
 
     def test_coef(self):
         h = Element('H')
