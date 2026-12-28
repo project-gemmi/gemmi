@@ -415,7 +415,6 @@ class TestDictionary(unittest.TestCase):
         self.assertEqual(msg_list,
                          ['[dummy_block] unknown tag _custom_tag',
                           '[dummy_block] unknown tag _another_one',
-                          '[dummy_block] missing mandatory tag: _atom_site.id',
                           '[dummy_block] missing category key: _atom_site.id'])
         # without the mandatory-item check, unknown tags alone don't fail
         ddl_nm = cif.Ddl(logger=(None, 0), use_mandatory=False)
@@ -703,25 +702,24 @@ save_
         self.assertEqual(messages(ddl, 'data_a _thing.id 1'),
                          (False, ['[a] missing mandatory tag: _thing.size'
                                   ' (deposition)']))
-        # both; each item is reported once, with the profiles requiring it
+        # both; each item is reported once, with the profiles requiring it;
+        # a missing key is reported only as MissingKey
         ddl.mandatory_profiles = ['archive', 'deposition']
         doc = cif.read_string('data_a _thing.name x')
         ddl.set_logger((None, 0))
         issues = ddl.find_issues(doc)
         self.assertEqual([(i.kind, i.tag, i.profiles) for i in issues],
-                         [(Kind.MissingItem, '_thing.id', 'archive, deposition'),
-                          (Kind.MissingItem, '_thing.size', 'deposition'),
+                         [(Kind.MissingItem, '_thing.size', 'deposition'),
                           (Kind.MissingKey, '_thing.id', 'archive, deposition')])
-        self.assertEqual(issues[0].message,
-                         'missing mandatory tag: _thing.id (archive, deposition)')
+        self.assertEqual(issues[1].message,
+                         'missing category key: _thing.id (archive, deposition)')
         doc = cif.read_string('data_a _thing.id 1')
         self.assertEqual([i.profiles for i in ddl.find_issues(doc)],
                          ['archive', 'deposition'])
         # a key that deposition says no for is required only by archive
         doc = cif.read_string('data_a _other.note x')
         self.assertEqual([(i.kind, i.tag, i.profiles) for i in ddl.find_issues(doc)],
-                         [(Kind.MissingItem, '_other.id', 'archive'),
-                          (Kind.MissingKey, '_other.id', 'archive')])
+                         [(Kind.MissingKey, '_other.id', 'archive')])
         # a profile listed twice is checked once
         ddl.mandatory_profiles = ['deposition', 'deposition']
         self.assertEqual(messages(ddl, 'data_a _thing.id 1'),

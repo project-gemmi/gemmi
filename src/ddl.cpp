@@ -740,6 +740,10 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
       if (const std::string* ct = cat_block->find_value("_pdbx_category_context.type"))
         logger.mesg(br(b), "category indicated as ", *ct, ": ", cat_name);
     std::vector<std::string> implicit_items;
+    // a missing category key is reported below as MissingKey, not as MissingItem
+    std::vector<std::string> keys;
+    for (const std::string& v : cat_block->find_values("_category_key.name"))
+      keys.push_back(gemmi::to_lower(cif::as_string(v)));
     // check mandatory items
     for (auto i = name_index_.lower_bound(cat_items.first);
          i != name_index_.end() && gemmi::starts_with(i->first, cat_items.first);
@@ -763,6 +767,8 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
             add_name(need_value, *p.name);
         }
         if (!present && !need_item.empty()) {
+          if (in_vector(gemmi::to_lower(tag), keys))
+            continue;
           sink.add(DdlIssue::Kind::MissingItem, true, b, tag, -1,
                    cat("missing mandatory tag: ", tag, suffix(need_item)),
                    Log::Plain, need_item);
@@ -779,8 +785,7 @@ void Ddl::check_mandatory_items(const cif::Block& b, Sink& sink) const {
       }
     }
     // check key items
-    for (const std::string& v : cat_block->find_values("_category_key.name")) {
-      std::string key = gemmi::to_lower(cif::as_string(v));
+    for (const std::string& key : keys) {
       if (!gemmi::starts_with(key, cat_items.first))
         logger.level<3>("inconsistent dictionary: wrong _category_key for ", cat_name);
       if (gemmi::in_vector(key.substr(n), cat_items.second) ||
