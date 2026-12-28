@@ -3,7 +3,7 @@
 #include "gemmi/assembly.hpp"
 
 #include <algorithm>          // max, fill
-#include <cmath>              // INFINITY
+#include <cmath>              // INFINITY, isinf
 #include <memory>             // unique_ptr
 #include "gemmi/modify.hpp"   // transform_pos_and_adp
 #include "gemmi/neighbor.hpp" // NeighborSearch
@@ -108,6 +108,10 @@ std::vector<Partner2Image> find_partner2_images(const Structure& st) {
     const Atom* a2 = st.models[0].find_atom(conn.partner2);
     if (a1 && a2) {
       NearestImage im = cell.find_nearest_image(a1->pos, a2->pos, Asu::Different);
+      // no image other than partner2 itself was found (e.g. an atom bonded
+      // to itself in P1): the identity would give a zero-length connection
+      if (std::isinf(im.dist_sq))
+        continue;
       images[i].found = true;
       images[i].pos = Position(transform_from_image(cell, im).apply(a2->pos));
     }
@@ -149,7 +153,8 @@ void copy_connection_between_copies(Model& model, const Connection& conn,
       continue;
     Position expected(chain_maps[i].transform.apply(image_pos));
     for (size_t j = 0; j != n; ++j) {
-      if (!atoms2[j] || atoms2[j]->pos.dist_sq(expected) > max_dist_sq)
+      if (!atoms2[j] || atoms2[j] == atoms1[i] ||
+          atoms2[j]->pos.dist_sq(expected) > max_dist_sq)
         continue;
       // an atom bonded to its own image would be added twice
       if (in_vector(std::make_pair((const Atom*)atoms2[j], (const Atom*)atoms1[i]), added))

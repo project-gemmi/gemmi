@@ -1719,6 +1719,27 @@ aln1 ref_a 1 1 3 3 1 1
             cra1 = st[0].find_cra(conn.partner1)
             cra2 = st[0].find_cra(conn.partner2)
             self.assertAlmostEqual(cra1.atom.pos.dist(cra2.atom.pos), 1.5)
+        # an atom linked to itself, without symmetry fields, in P 1: there is
+        # no other image nearby, so no zero-length link to itself is written
+        st = gemmi.read_pdb_string(pdb.replace('C2  LIG A   1\n', 'C1  LIG A   1\n'))
+        self.assertEqual([(c.partner1.atom_name, c.partner2.atom_name)
+                          for c in st.connections], [('C1', 'C1')])
+        identity_only = gemmi.Assembly('1')
+        gen = gemmi.Assembly.Gen()
+        gen.chains = ['A']
+        gen.operators.append(gemmi.Assembly.Operator())
+        identity_only.generators.append(gen)
+        st.assemblies.append(identity_only)
+        for naming in [gemmi.HowToNameCopiedChain.AddNumber,
+                       gemmi.HowToNameCopiedChain.Short]:
+            st2 = st.clone()
+            st2.transform_to_assembly('1', naming)
+            self.assertEqual(len(st2.connections), 0)
+            self.assertNotIn('LINK', st2.make_pdb_string())
+        st = gemmi.read_pdb_string(pdb.replace('C2  LIG A   1\n', 'C1  LIG A   1\n'))
+        self._assembly_with_shifted_copy(st)
+        st.transform_to_assembly('1', how, merge_dist=0)
+        self.assertEqual(len(st.connections), 0)
         # links to symmetry images (P 1 2 1, as in the test above) without
         # symmetry information: kept between the copies, as Asu.Different
         st = self._ligand_with_links_to_2fold_images()
