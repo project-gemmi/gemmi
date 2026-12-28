@@ -284,18 +284,25 @@ struct NeighborSearch {
     return nullptr;
   }
 
-  /// @brief Distance squared between two positions, accounting for unit cell periodicity.
+  /// @brief Distance squared between two positions.
+  /// If use_pbc is true, periodic boundary conditions are applied:
+  /// the fractional difference is wrapped to (-0.5, 0.5] (lattice translations
+  /// only, no symmetry operations). If use_pbc is false (set by the Model
+  /// constructor when the cell is not a crystal cell), it is the plain
+  /// distance squared, as in the searches.
   /// @param pos1 First Cartesian position.
   /// @param pos2 Second Cartesian position.
-  /// @return Squared distance, accounting for periodic boundary conditions.
+  /// @return Squared distance in Angstroms^2.
   double dist_sq(const Position& pos1, const Position& pos2) const {
+    if (!use_pbc)
+      return pos1.dist_sq(pos2);
     return grid.unit_cell.distance_sq(pos1, pos2);
   }
 
-  /// @brief Euclidean distance between two positions with periodic boundary conditions.
+  /// @brief Distance between two positions, as in dist_sq().
   /// @param pos1 First Cartesian position.
   /// @param pos2 Second Cartesian position.
-  /// @return Euclidean distance in Angstroms.
+  /// @return Distance in Angstroms.
   double dist(const Position& pos1, const Position& pos2) const {
     return std::sqrt(dist_sq(pos1, pos2));
   }

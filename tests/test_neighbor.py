@@ -144,6 +144,27 @@ class TestNeighborSearch(unittest.TestCase):
         images = gemmi.get_nearby_sym_ops(st, point, 1.0)
         self.assertEqual(len(images), 0)
 
+    def test_dist_crystal_and_non_crystal(self):
+        def two_atoms(x2):
+            return ('HETATM    1  C1  LIG A   1       0.500   0.500   0.000'
+                    '  1.00 20.00           C\n'
+                    'HETATM    2  C2  LIG A   1    %8.3f   0.500   0.000'
+                    '  1.00 20.00           C\n' % x2)
+        # crystal: the distance to the nearest periodic image
+        cryst1 = ('CRYST1   10.000   10.000   10.000  90.00  90.00  90.00'
+                  ' P 1           1\n')
+        st = gemmi.read_pdb_string(cryst1 + two_atoms(9.5))
+        ns = gemmi.NeighborSearch(st[0], st.cell, 5).populate()
+        atoms = st[0]['A'][0]
+        self.assertAlmostEqual(ns.dist(atoms[0].pos, atoms[1].pos), 1.0)
+        # no unit cell: the grid has a bounding box, but distances
+        # are not periodic
+        st = gemmi.read_pdb_string(two_atoms(40.5))
+        self.assertFalse(st.cell.is_crystal())
+        ns = gemmi.NeighborSearch(st[0], st.cell, 5).populate()
+        atoms = st[0]['A'][0]
+        self.assertAlmostEqual(ns.dist(atoms[0].pos, atoms[1].pos), 40.0)
+
 
 class TestContactSearch(unittest.TestCase):
     def test_radii_setting(self):
