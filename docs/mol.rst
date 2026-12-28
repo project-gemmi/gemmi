@@ -1198,6 +1198,26 @@ Here are items stored in `info` after reading an example file:
   _struct_keywords.pdbx_keywords GENE REGULATING PROTEIN
   _struct_keywords.text GENE REGULATING PROTEIN
 
+In Python, a few list properties return a copy of the list:
+`cispeps` and `mod_residues` of Structure, `experiments`, `crystals`,
+`refinement` and `software` of Metadata, and the lists inside these objects
+(e.g. `tls_groups` and `bins` of the refinement info), as well as
+`GroupOps.sym_ops`, `ChemMod.atom_mods` and a few others
+(their docstrings say "Returns a copy").
+Changes made in place to such a list, or to its items, are lost;
+to change it, assign a new list:
+
+.. doctest::
+
+  >>> st.meta.refinement[0].r_free = 0.25  # changes only a temporary copy
+  >>> st.meta.refinement[0].r_free
+  nan
+  >>> refinement = st.meta.refinement
+  >>> refinement[0].r_free = 0.25
+  >>> st.meta.refinement = refinement
+  >>> st.meta.refinement[0].r_free
+  0.25
+
 To access, remove or add a model
 
 .. tab:: C++
@@ -1921,11 +1941,14 @@ unit cell are changed to non-crystal P1 (unless the function is called
 with optional arg keep_spacegroup=True).
 Connections (LINK, SSBOND, _struct_conn) within the asymmetric unit
 are copied to each copy of the atoms.
+(With HowToNameCopiedChain.Dup, the copies of a connection differ only
+in the segment, which the PDB and mmCIF writers ignore for connections,
+so a file written after such an expansion has the same connection
+once per copy.)
 A connection to a symmetry image (e.g. a ligand bonded to its symmetry mate)
 is kept between the copies in which the two atoms are bonded,
-if the assembly includes both copies
-(but not with HowToNameCopiedChain.Dup, where the copies differ only
-in the segment, which the PDB and mmCIF writers ignore for connections).
+if the assembly includes both copies; otherwise, it is dropped
+(and it is always dropped with HowToNameCopiedChain.Dup).
 A connection without symmetry information (`Asu.Any`, e.g. a LINK record
 without the symmetry fields) is resolved by the nearest image
 of the second atom, as when it is written to a file:

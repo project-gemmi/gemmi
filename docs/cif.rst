@@ -514,6 +514,11 @@ library in C++ (see the header `<gemmi/serializer>`).
 In Python, this format is used by Document's and Block's `__getstate__`
 and `__setstate__` functions,
 which means it's used for pickling and multiprocessing.
+(The same is done for Structure, Model, Chain, Residue and Atom.)
+The data is checked while it is read: corrupted or truncated input
+raises RuntimeError (e.g. an invalid enum value, or nesting 32 or more
+levels deep) or IndexError (input shorter than the sizes stored in it).
+As with any pickle, do not unpickle data from an untrusted source.
 
 Document
 ========

@@ -147,8 +147,12 @@ void add_mol(nb::module_& m) {
     .def_rw("input_format", &Structure::input_format)
     .def_rw("entities", &Structure::entities)
     .def_rw("connections", &Structure::connections)
-    .def_rw("cispeps", &Structure::cispeps, nb::rv_policy::copy)
-    .def_rw("mod_residues", &Structure::mod_residues, nb::rv_policy::copy)
+    .def_rw("cispeps", &Structure::cispeps,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
+    .def_rw("mod_residues", &Structure::mod_residues,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("sites", &Structure::sites)
     .def_rw("helices", &Structure::helices)
     .def_rw("sheets", &Structure::sheets)

@@ -331,7 +331,9 @@ void add_meta(nb::module_& m) {
     .def_rw("unique_reflections", &ExperimentInfo::unique_reflections)
     .def_rw("reflections", &ExperimentInfo::reflections)
     .def_rw("b_wilson", &ExperimentInfo::b_wilson)
-    .def_rw("shells", &ExperimentInfo::shells, nb::rv_policy::copy)
+    .def_rw("shells", &ExperimentInfo::shells,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("diffraction_ids", &ExperimentInfo::diffraction_ids)
     ;
   nb::class_<DiffractionInfo>(m, "DiffractionInfo")
@@ -357,7 +359,9 @@ void add_meta(nb::module_& m) {
     .def_rw("description", &CrystalInfo::description)
     .def_rw("ph", &CrystalInfo::ph)
     .def_rw("ph_range", &CrystalInfo::ph_range)
-    .def_rw("diffractions", &CrystalInfo::diffractions, nb::rv_policy::copy)
+    .def_rw("diffractions", &CrystalInfo::diffractions,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     ;
   nb::class_<TlsGroup> tlsgroup(m, "TlsGroup");
   nb::class_<TlsGroup::Selection>(tlsgroup, "Selection")
@@ -370,7 +374,9 @@ void add_meta(nb::module_& m) {
   tlsgroup
     .def(nb::init<>())
     .def_rw("id", &TlsGroup::id)
-    .def_rw("selections", &TlsGroup::selections, nb::rv_policy::copy)
+    .def_rw("selections", &TlsGroup::selections,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("origin", &TlsGroup::origin)
     .def_rw("T", &TlsGroup::T)
     .def_rw("L", &TlsGroup::L)
@@ -409,7 +415,9 @@ void add_meta(nb::module_& m) {
     .def_rw("cross_validation_method", &RefinementInfo::cross_validation_method)
     .def_rw("rfree_selection_method", &RefinementInfo::rfree_selection_method)
     .def_rw("bin_count", &RefinementInfo::bin_count)
-    .def_rw("bins", &RefinementInfo::bins, nb::rv_policy::copy)
+    .def_rw("bins", &RefinementInfo::bins,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("mean_b", &RefinementInfo::mean_b)
     .def_rw("aniso_b", &RefinementInfo::aniso_b)
     .def_rw("luzzati_error", &RefinementInfo::luzzati_error)
@@ -417,16 +425,28 @@ void add_meta(nb::module_& m) {
     .def_rw("dpi_blow_rfree", &RefinementInfo::dpi_blow_rfree)
     .def_rw("dpi_cruickshank_r", &RefinementInfo::dpi_cruickshank_r)
     .def_rw("dpi_cruickshank_rfree", &RefinementInfo::dpi_cruickshank_rfree)
-    .def_rw("restr_stats", &RefinementInfo::restr_stats, nb::rv_policy::copy)
-    .def_rw("tls_groups", &RefinementInfo::tls_groups, nb::rv_policy::copy)
+    .def_rw("restr_stats", &RefinementInfo::restr_stats,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
+    .def_rw("tls_groups", &RefinementInfo::tls_groups,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("remarks", &RefinementInfo::remarks)
     ;
   nb::class_<Metadata>(m, "Metadata")
     .def_rw("authors", &Metadata::authors)
-    .def_rw("experiments", &Metadata::experiments, nb::rv_policy::copy)
-    .def_rw("crystals", &Metadata::crystals, nb::rv_policy::copy)
-    .def_rw("refinement", &Metadata::refinement, nb::rv_policy::copy)
-    .def_rw("software", &Metadata::software, nb::rv_policy::copy)
+    .def_rw("experiments", &Metadata::experiments,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
+    .def_rw("crystals", &Metadata::crystals,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
+    .def_rw("refinement", &Metadata::refinement,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
+    .def_rw("software", &Metadata::software,
+            "Returns a copy: assign a new list; changes made in place are lost.",
+            nb::rv_policy::copy)
     .def_rw("solved_by", &Metadata::solved_by)
     .def_rw("starting_model", &Metadata::starting_model)
     .def_rw("remark_300_detail", &Metadata::remark_300_detail)
