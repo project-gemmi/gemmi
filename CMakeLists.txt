@@ -129,8 +129,9 @@ if (FETCH_ZLIB_NG)
   if (POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
   endif()
+  # A release tag, not the 2.2.x branch: the branch was left at 2.2.4.
   FetchContent_Declare(zlib-ng GIT_REPOSITORY https://github.com/zlib-ng/zlib-ng.git
-                               GIT_TAG        2.2.x
+                               GIT_TAG        2.2.5
                                GIT_SHALLOW TRUE)
   FetchContent_GetProperties(zlib-ng)
   if (NOT zlib-ng_POPULATED)
