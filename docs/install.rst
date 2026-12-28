@@ -139,6 +139,18 @@ or by using environment variables such as `CMAKE_ARGS`. See
 `scikit-build-core docs <https://scikit-build-core.readthedocs.io/en/latest/configuration.html#configuring-cmake-arguments-and-defines>`_
 for details.
 
+On Alpine Linux, a CMake build can fail when linking the Python module with
+``inlining failed in call to 'always_inline' 'vsnprintf'``.
+The cause is link-time optimization, which gemmi turns on by default
+in Release and MinSizeRel builds, together with Alpine's fortify headers
+(see `#498 <https://github.com/project-gemmi/gemmi/issues/498>`_).
+To turn link-time optimization off, add
+``-D CMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF`` to the cmake command.
+pip also builds in Release mode, so the same may happen there;
+pass the option with::
+
+  pip install . --config-settings="cmake.args=-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF"
+
 If gemmi is already installed, uninstall the old version first
 (`pip uninstall`) or add the `--upgrade` option.
 
