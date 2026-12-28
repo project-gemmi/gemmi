@@ -313,7 +313,8 @@ std::map<std::string, Position> load_companion_mol0_coords(
     const std::string& input, const std::string& comp_id) {
   std::map<std::string, Position> coords;
   bool dbg = std::getenv("GEMMI_DBG_MOL0") != nullptr;
-  if (comp_id.empty())
+  // comp_id is read from the input file; it is used in a file path below
+  if (comp_id.empty() || comp_id.find_first_of("/\\") != std::string::npos)
     return coords;
   std::string mol0_path = derive_companion_mol0_path(input, comp_id);
   std::ifstream test(mol0_path.c_str());

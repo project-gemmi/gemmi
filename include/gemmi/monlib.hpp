@@ -241,6 +241,7 @@ struct GEMMI_DLL MonLib {
   /// @brief Returns path to the monomer CIF file (the file may not exist).
   /// @param code Chemical component code
   /// @return Full file path constructed from monomer_dir and code
+  /// @throws std::runtime_error if code contains a slash or backslash
   std::string path(const std::string& code) const {
     return monomer_dir + relative_monomer_path(code);
   }
@@ -248,6 +249,7 @@ struct GEMMI_DLL MonLib {
   /// @brief Get relative file path for a monomer within a standard directory structure.
   /// @param code Chemical component code
   /// @return Relative file path (e.g., "m/monomers/m_code.cif")
+  /// @throws std::runtime_error if code contains a slash or backslash
   static std::string relative_monomer_path(const std::string& code);
 
   /// @brief Read monomer library data from a CIF document.
@@ -267,6 +269,9 @@ struct GEMMI_DLL MonLib {
   }
 
   /// @brief Read mon_lib_list.cif, ener_lib.cif and required monomers.
+  /// @details A monomer that cannot be read is reported through the logger
+  /// and the result is false. This includes a residue name that contains
+  /// a slash or a backslash (see path()), which is not read at all.
   /// @param monomer_dir_ Directory containing monomer library files
   /// @param resnames List of chemical component names to load
   /// @param logger Logger for diagnostic messages
