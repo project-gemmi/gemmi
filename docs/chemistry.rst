@@ -894,6 +894,18 @@ Currently, there is no clear advantage to one approach over the other.
   the links between monomers.
 * `EnerLib ener_lib` -- data from `$CLIBD_MON/ener_lib.cif`.
 
+A monomer can give aliases of its atom names (category `_chem_comp_alias`)
+for the groups in which it can be linked: pairs of its own atom name
+and the standard name of the group (e.g. `CA` for a peptide).
+Link templates use the standard names, so the aliases let them match
+a monomer with non-standard atom names.
+A null `atom_id` (`.`) in an alias means that the monomer has
+no atom for this standard name: a link that needs the atom
+is not made for this monomer (except for a missing `CA`,
+which is then looked up under its standard name).
+In C++, the aliases are in `ChemComp::aliases`;
+they are not accessible from Python.
+
 `read_monomer_lib()` takes a monomer directory path, a list of residue names,
 and an optional :ref:`Logger <logger>` argument.
 Example -- reading the CCP4 monomer library (Refmac dictionary):

@@ -529,12 +529,16 @@ struct ChemComp {
   /// Atom naming aliasing for a specific polymer group.
   struct Aliasing {
     Group group;  ///< Polymer group this aliasing applies to
-    /// Pairs of (chem_comp name, standard name in this group)
+    /// Pairs of (chem_comp name, standard name in this group).
+    /// An empty chem_comp name (null atom_id in _chem_comp_alias) means that
+    /// the monomer has no atom for the standard name, which blocks links
+    /// that need this atom.
     std::vector<std::pair<std::string, std::string>> related;
 
     /// @brief Find chem_comp name from standard atom name.
     /// @param atom_id Standard atom name (e.g., "CA" for peptide).
-    /// @return Pointer to the chem_comp atom name, or nullptr if not in aliasing.
+    /// @return Pointer to the chem_comp atom name (empty if the atom is
+    ///         blocked, see `related`), or nullptr if not in aliasing.
     const std::string* name_from_alias(const std::string& atom_id) const {
       for (const auto& item : related)
         if (item.second == atom_id)
