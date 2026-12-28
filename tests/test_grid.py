@@ -341,5 +341,37 @@ class TestCcp4Map(unittest.TestCase):
         finally:
             os.remove(path)
 
+class TestSolventMasker(unittest.TestCase):
+    def test_set_to_zero(self):
+        st = gemmi.read_pdb_string(
+            'CRYST1   10.000   10.000   10.000  90.00  90.00  90.00 P 1\n'
+            'HETATM    1  C   UNL A   1       5.000   5.000   5.000'
+            '  1.00 20.00           C\n')
+        grid = gemmi.FloatGrid(20, 20, 20)
+        grid.set_unit_cell(st.cell)
+        grid.spacegroup = gemmi.SpaceGroup('P 1')
+        masker = gemmi.SolventMasker(gemmi.AtomicRadiiSet.Constant, 1.0)
+        for use_atom_occupancy in (False, True):
+            masker.use_atom_occupancy = use_atom_occupancy
+            grid.fill(-1.0)
+            masker.set_to_zero(grid, st[0])
+            self.assertEqual(grid.get_value(10, 10, 10), 0.0)  # at the atom
+            self.assertEqual(grid.get_value(0, 0, 0), -1.0)  # far from it
+            # occupancies are ignored: strong density near atoms is zeroed too
+            for occ in (1.0, 0.5):
+                st[0][0][0][0].occ = occ
+                grid.fill(2.5)
+                masker.set_to_zero(grid, st[0])
+                self.assertEqual(grid.get_value(10, 10, 10), 0.0)
+                self.assertEqual(grid.get_value(0, 0, 0), 2.5)
+            st[0][0][0][0].occ = 1.0
+        # masks still use the occupancy
+        masker.use_atom_occupancy = True
+        masker.rshrink = 0
+        st[0][0][0][0].occ = 0.5
+        masker.put_mask_on_float_grid(grid, st[0])
+        self.assertAlmostEqual(grid.get_value(10, 10, 10), 0.5)
+        self.assertEqual(grid.get_value(0, 0, 0), 1.0)
+
 if __name__ == '__main__':
     unittest.main()
