@@ -72,8 +72,8 @@ which, e.g. `gemmi-0.7.6.dev0-cp315-cp315-linux_x86_64.whl`.
 On Alpine Linux, linking the Python module may fail with
 `inlining failed in call to 'always_inline' 'vsnprintf'`. This was seen in
 CMake builds: link-time optimization, which gemmi turns on by default in
-Release builds (pip builds Release too), does not work there together with
-Alpine's fortify headers, see
+Release and MinSizeRel builds (pip builds Release), does not work there
+together with Alpine's fortify headers, see
 https://github.com/project-gemmi/gemmi/issues/498. If it happens, add
 
     --config-settings=cmake.args=-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF

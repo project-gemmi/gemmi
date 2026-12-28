@@ -66,6 +66,10 @@ Here are the relevant CMake options:
 * None of the above -- find zlib installed on the system;
   if not found, use third_party/zlib.
 
+For development, the CMake option EXTRA_WARNINGS turns on additional
+compiler warnings (GCC and Clang only; more flags can be added through
+the environment variable EXTRA_WFLAGS). The CI builds use it.
+
 On Windows, when a program or library is linked with a zlib(-ng) DLL,
 it may require the DLL to be in the same directory.
 It is simpler to build zlib-ng statically or use `-D FETCH_ZLIB_NG=ON`.
@@ -100,7 +104,8 @@ for how to build and install the module from a release tag or from master.
 NumPy is optional. Only functions and properties that return arrays need it,
 for example ``Mtz.array``, ``Mtz.Column.array``, ``Grid.array``
 or ``ReflnBlock.make_miller_array()``.
-Without NumPy, these raise an error that names the missing module.
+Without NumPy, these raise TypeError ("could not export nanobind::ndarray"),
+with a message that ends with "No module named 'numpy'".
 To install NumPy together with gemmi, run::
 
     pip install "gemmi[numpy]"
