@@ -93,8 +93,10 @@ struct Fractional : Vec3 {
     };
     return {wrap1(x), wrap1(y), wrap1(z)};
   }
-  /// @brief Wrap coordinates to (-0.5, 0.5].
+  /// @brief Wrap coordinates to [-0.5, 0.5].
   /// Subtracts nearest integer to bring close to origin (for distances).
+  /// Halves are rounded away from zero (std::round), so 0.5 gives -0.5
+  /// and -0.5 gives 0.5.
   /// @return Wrapped fractional coordinates centered at origin.
   Fractional wrap_to_zero() const {
     return {x - std::round(x), y - std::round(y), z - std::round(z)};

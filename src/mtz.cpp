@@ -12,11 +12,14 @@ namespace gemmi {
 
 namespace {
 
+// Returns phi in [0, 360). NaN stays NaN.
 double wrap_degrees(double phi) {
   if (phi >= 0 && phi < 360.)
-    return phi + 0.;
+    return phi + 0.;  // adding 0. turns -0.0 into +0.0
   phi -= std::floor(phi / 360.) * 360.;
-  return phi >= 360. ? 0. : phi;
+  // >= 360: phi just below a multiple of 360 rounds up;
+  // < 0: tiny negative phi, for which phi / 360. underflows to -0.0
+  return phi >= 360. || phi < 0. ? 0. : phi;
 }
 
 void shift_phase(float& phi, double shift, bool negate=false) {
