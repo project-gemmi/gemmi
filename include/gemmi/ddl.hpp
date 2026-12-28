@@ -111,12 +111,15 @@ struct GEMMI_DLL Ddl {
   /// If true, validates items in specific category contexts.
   bool use_context = false;
 
-  /// Use parent-child item relationships (DDL2 _item_linked).
-  /// If true, enforces dependencies between items.
+  /// Use parent-child item relationships (DDL2 _item_linked and
+  /// _pdbx_item_linked_group). If true, reports missing parent items and
+  /// values (MissingParent); these are not counted as errors.
   bool use_parents = false;
 
-  /// Validate mandatory items (DDL2 _item.mandatory_code).
-  /// If true, reports missing items marked as mandatory.
+  /// Validate mandatory items and category keys, as required by the
+  /// profiles in mandatory_profiles (by default _item.mandatory_code).
+  /// If true, reports MissingItem, MissingKey, MissingValue and
+  /// MissingCategory; if false, none of them is checked.
   bool use_mandatory = true;
 
   /// Validate unique keys in loops (DDL2 _item_linked.key_id).

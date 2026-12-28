@@ -456,36 +456,60 @@ void add_cif(nb::module_& cif) {
   cif.def("quote", &quote, nb::arg("string"));
   cif.def("quote_list", &quote_list);
 
-  nb::class_<DdlIssue> ddl_issue(cif, "DdlIssue");
-  nb::class_<DdlIssue::Example>(ddl_issue, "Example")
-    .def_ro("row", &DdlIssue::Example::row)
-    .def_ro("text", &DdlIssue::Example::text)
+  nb::class_<DdlIssue> ddl_issue(cif, "DdlIssue",
+      "A problem found by Ddl.find_issues(). Repeated problems are grouped: one\n"
+      "issue per item for invalid values, per loop for duplicated keys, and per\n"
+      "item or linked group for missing parents.");
+  nb::class_<DdlIssue::Example>(ddl_issue, "Example", "One occurrence of a grouped problem.")
+    .def_ro("row", &DdlIssue::Example::row,
+            "Row of the loop (0-based); -1 if not in a loop.")
+    .def_ro("text", &DdlIssue::Example::text,
+            "The invalid value, the duplicated key, etc.")
     .def("__repr__", [](const DdlIssue::Example& self) {
         return gemmi::cat("<gemmi.cif.DdlIssue.Example row ", self.row, ": ", self.text, '>');
     })
     ;
   nb::enum_<DdlIssue::Kind>(ddl_issue, "Kind")
-    .value("UnknownTag", DdlIssue::Kind::UnknownTag)
-    .value("BadValue", DdlIssue::Kind::BadValue)
-    .value("WrongLoop", DdlIssue::Kind::WrongLoop)
-    .value("WrongContext", DdlIssue::Kind::WrongContext)
-    .value("MissingItem", DdlIssue::Kind::MissingItem)
-    .value("MissingKey", DdlIssue::Kind::MissingKey)
-    .value("DuplicatedKey", DdlIssue::Kind::DuplicatedKey)
-    .value("MissingParent", DdlIssue::Kind::MissingParent)
-    .value("MissingValue", DdlIssue::Kind::MissingValue)
-    .value("MissingCategory", DdlIssue::Kind::MissingCategory)
+    .value("UnknownTag", DdlIssue::Kind::UnknownTag,
+           "Tag not defined in the dictionary (print_unknown_tags).")
+    .value("BadValue", DdlIssue::Kind::BadValue,
+           "Wrong type, out of range, not allowed or not matching the regex.")
+    .value("WrongLoop", DdlIssue::Kind::WrongLoop,
+           "DDL1: item that must be in a loop is not, or vice versa.")
+    .value("WrongContext", DdlIssue::Kind::WrongContext,
+           "DDL2: item for PDB internal use or deprecated (use_context).")
+    .value("MissingItem", DdlIssue::Kind::MissingItem,
+           "Mandatory item is absent (use_mandatory).")
+    .value("MissingKey", DdlIssue::Kind::MissingKey,
+           "Category key is absent (use_mandatory).")
+    .value("DuplicatedKey", DdlIssue::Kind::DuplicatedKey,
+           "Repeated category key in a loop (use_unique_keys).")
+    .value("MissingParent", DdlIssue::Kind::MissingParent,
+           "Parent item or parent value is absent (use_linked_groups).")
+    .value("MissingValue", DdlIssue::Kind::MissingValue,
+           "Item required with a value has ? or . (use_mandatory).")
+    .value("MissingCategory", DdlIssue::Kind::MissingCategory,
+           "Category required by a profile is absent (use_mandatory).")
     ;
   ddl_issue
     .def_ro("kind", &DdlIssue::kind)
-    .def_ro("is_error", &DdlIssue::is_error)
-    .def_ro("block", &DdlIssue::block)
-    .def_ro("tag", &DdlIssue::tag)
-    .def_ro("line", &DdlIssue::line)
-    .def_ro("message", &DdlIssue::message)
-    .def_ro("count", &DdlIssue::count)
-    .def_ro("examples", &DdlIssue::examples)
-    .def_ro("profiles", &DdlIssue::profiles)
+    .def_ro("is_error", &DdlIssue::is_error,
+            "True if the issue makes validation fail; false if it is only\n"
+            "reported. Issues in save frames are only reported.")
+    .def_ro("block", &DdlIssue::block, "Name of the block or save frame.")
+    .def_ro("tag", &DdlIssue::tag,
+            "Tag of the item (of the first item for a group); may be empty.")
+    .def_ro("line", &DdlIssue::line,
+            "Line number of the item in the file; -1 if not applicable.")
+    .def_ro("message", &DdlIssue::message,
+            "Description of the (first) occurrence, without the location.")
+    .def_ro("count", &DdlIssue::count, "Number of occurrences.")
+    .def_ro("examples", &DdlIssue::examples,
+            "The first occurrences (at most Ddl.max_per_item, unless it is 0);\n"
+            "empty for issues that occur only once per item or category.")
+    .def_ro("profiles", &DdlIssue::profiles,
+            "For MissingItem, MissingKey, MissingValue and MissingCategory:\n"
+            "the mandatory profiles that require it, separated by commas.")
     .def("__repr__", [](const DdlIssue& self) {
         return gemmi::cat("<gemmi.cif.DdlIssue [", self.block, "] ", self.message, '>');
     })
@@ -508,11 +532,20 @@ void add_cif(nb::module_& cif) {
        nb::arg("print_unknown_tags")=true, nb::arg("use_regex")=true,
        nb::arg("use_context")=true, nb::arg("use_linked_groups")=true,
        nb::arg("use_mandatory")=true, nb::arg("use_unique_keys")=true)
-    .def_rw("use_deposition_checks", &Ddl::use_deposition_checks)
-    .def_rw("max_per_item", &Ddl::max_per_item)
+    .def_rw("use_deposition_checks", &Ddl::use_deposition_checks,
+            "Check values against _pdbx_item_type.code, _pdbx_item_range and\n"
+            "_pdbx_item_enumeration where an item has them.")
+    .def_rw("max_per_item", &Ddl::max_per_item,
+            "How many occurrences of a repeated problem are logged and stored\n"
+            "in DdlIssue.examples; 0 means all. Default: 10.")
     // returns a copy: assign a new list, appending to it has no effect
-    .def_rw("mandatory_profiles", &Ddl::mandatory_profiles)
-    .def("read_mandatory_profiles", &Ddl::read_mandatory_profiles, nb::arg("doc"))
+    .def_rw("mandatory_profiles", &Ddl::mandatory_profiles,
+            "Names of the mandatory profiles checked: 'archive' (default),\n"
+            "'deposition' or names from read_mandatory_profiles().\n"
+            "Returns a copy: assign a new list; appending to it has no effect.")
+    .def("read_mandatory_profiles", &Ddl::read_mandatory_profiles, nb::arg("doc"),
+         "Reads mandatory profiles from a CIF document, one per block, and\n"
+         "returns their names. Read the dictionaries first.")
     .def("set_logger", [](Ddl& self, gemmi::Logger&& logger) { self.logger = std::move(logger); })
     .def("read_ddl", [](Ddl& self, Document& doc) {
         self.read_ddl(std::move(doc));
@@ -525,6 +558,8 @@ void add_cif(nb::module_& cif) {
         std::vector<DdlIssue> issues;
         self.validate_cif(doc, &issues);
         return issues;
-    }, nb::arg("doc"))
+    }, nb::arg("doc"),
+       "Validates the document as validate_cif() does (messages are also\n"
+       "sent to the logger) and returns the problems as a list of DdlIssue.")
     ;
 }
