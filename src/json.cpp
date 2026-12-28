@@ -49,7 +49,25 @@ static std::string as_cif_value(const sajson::value& val) {
       for (size_t i = 0; i < val.get_length(); ++i) {
         if (i != 0)
           s += ' ';
-        s += val.get_array_element(i).as_string();
+        sajson::value elem = val.get_array_element(i);
+        switch (elem.get_type()) {
+          case sajson::TYPE_DOUBLE:
+          case sajson::TYPE_STRING:
+            s += elem.as_string();
+            break;
+          case sajson::TYPE_NULL:
+            s += '?';
+            break;
+          case sajson::TYPE_FALSE:
+            s += "NO";
+            break;
+          case sajson::TYPE_TRUE:
+            s += "YES";
+            break;
+          default:
+            fail("Unexpected ", json_type_as_string(elem.get_type()),
+                 " in array value in JSON.");
+        }
       }
       return quote(s);
     }
