@@ -184,6 +184,21 @@ class TestFloatGrid(unittest.TestCase):
         self.assertAlmostEqual(interpolated_grid.get_value(1,1,1), 1.0)
         self.assertAlmostEqual(interpolated_grid.get_value(6,6,6), 1.0)
 
+    def test_flood_fill_across_u_boundary(self):
+        # points in one row that continue across the u = 0 boundary
+        grid = gemmi.FloatGrid(6, 6, 6)
+        grid.set_unit_cell(gemmi.UnitCell(6, 6, 6, 90, 90, 90))
+        grid.spacegroup = gemmi.SpaceGroup('P 1')
+        for u_values in [(0, 5), (0, 1, 4, 5), (0, 1, 2, 5), (0, 3, 4, 5)]:
+            grid.fill(0)
+            for u in u_values:
+                grid.set_value(u, 1, 1, 1.0)
+            for seed_u in u_values:
+                seed = grid.get_position(seed_u, 1, 1)
+                mask = gemmi.flood_fill_above(grid, [seed], threshold=0.5)
+                self.assertEqual(sum(p.value for p in mask), len(u_values),
+                                 (u_values, seed_u))
+
 
 class TestCcp4Map(unittest.TestCase):
     @unittest.skipIf(numpy is None, "NumPy not installed.")
