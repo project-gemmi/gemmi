@@ -1,6 +1,7 @@
 // Copyright Global Phasing Ltd.
 
 #include <gemmi/gz.hpp>
+#include <algorithm>    // max
 #include <cassert>
 #include <cstdio>       // fseek, ftell, fread
 #include <climits>      // INT_MAX
@@ -165,10 +166,19 @@ CharArray MaybeGzipped::uncompress_into_buffer(size_t limit) {
              "To read " + path() + " first uncompress it.");
       GG(gzungetc)(next_char, (gzFile)file_);
       size_t old_size = mem.size();
-      mem.resize(2 * old_size);
-      size_t n = gzread_checked(mem.data() + old_size, old_size);
+      // the size from the header can be 0 (e.g. if the last member is empty)
+      size_t new_size = std::max(2 * old_size, (size_t) 4096);
+      mem.resize(new_size);
+      size_t n = gzread_checked(mem.data() + old_size, new_size - old_size);
       mem.set_size(old_size + n);
     }
+    // gzgetc() returns -1 also after an error (e.g. wrong size in the trailer)
+    int errnum = 0;
+    std::string err_str = GG(gzerror)((gzFile)file_, &errnum);
+    if (errnum == Z_ERRNO)
+      sys_fail("failed to read " + path());
+    if (errnum != Z_OK)
+      fail("Error reading " + path() + ": " + err_str);
   }
   return mem;
 }
