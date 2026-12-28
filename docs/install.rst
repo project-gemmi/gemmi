@@ -97,6 +97,14 @@ If PyPI has no gemmi wheel for your Python version yet
 `INSTALL.md <https://github.com/project-gemmi/gemmi/blob/master/INSTALL.md>`_
 for how to build and install the module from a release tag or from master.
 
+NumPy is optional. Only functions and properties that return arrays need it,
+for example ``Mtz.array``, ``Mtz.Column.array``, ``Grid.array``
+or ``ReflnBlock.make_miller_array()``.
+Without NumPy, these raise an error that names the missing module.
+To install NumPy together with gemmi, run::
+
+    pip install "gemmi[numpy]"
+
 Gemmi 0.7+ supports only Python 3.8+.
 
 Other binaries
