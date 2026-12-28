@@ -1449,6 +1449,104 @@ TER
             self.assertEqual(list(out.find_values(parent)), ['link7'])
             self.assertEqual(list(out.find_values(child)), ['link7'])
 
+    def test_seqadv_deduplicated_entities_alignment_ids(self):
+        # CV-GPhL's case: two identical polymer entities (chains A, B) with
+        # their own _struct_ref_seq and _struct_ref_seq_dif rows. When
+        # setup_entities() merges them, the second strand's alignment must
+        # survive and every SEQADV align_id must still be in _struct_ref_seq.
+        source = '''
+data_seqadv_dedup
+_entry.id TEST
+loop_
+_entity.id
+_entity.type
+1 polymer
+2 polymer
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+1 'polypeptide(L)'
+2 'polypeptide(L)'
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 GLY
+2 1 GLY
+loop_
+_struct_asym.id
+_struct_asym.entity_id
+A 1
+B 2
+loop_
+_struct_ref.id
+_struct_ref.entity_id
+_struct_ref.db_name
+_struct_ref.db_code
+_struct_ref.pdbx_db_accession
+_struct_ref.pdbx_db_isoform
+1 1 TEST UNIPROT UNIP00001 .
+2 2 TEST UNIPROT UNIP00001 .
+loop_
+_struct_ref_seq.align_id
+_struct_ref_seq.ref_id
+_struct_ref_seq.pdbx_PDB_id_code
+_struct_ref_seq.pdbx_strand_id
+_struct_ref_seq.seq_align_beg
+_struct_ref_seq.pdbx_seq_align_beg_ins_code
+_struct_ref_seq.seq_align_end
+_struct_ref_seq.pdbx_seq_align_end_ins_code
+_struct_ref_seq.pdbx_db_accession
+_struct_ref_seq.db_align_beg
+_struct_ref_seq.pdbx_db_align_beg_ins_code
+_struct_ref_seq.db_align_end
+_struct_ref_seq.pdbx_db_align_end_ins_code
+_struct_ref_seq.pdbx_auth_seq_align_beg
+_struct_ref_seq.pdbx_auth_seq_align_end
+1 1 TEST A 1 ? 1 ? UNIP00001 1 ? 1 ? 1 1
+2 2 TEST B 1 ? 1 ? UNIP00001 1 ? 1 ? 1 1
+loop_
+_struct_ref_seq_dif.align_id
+_struct_ref_seq_dif.pdbx_pdb_id_code
+_struct_ref_seq_dif.mon_id
+_struct_ref_seq_dif.pdbx_pdb_strand_id
+_struct_ref_seq_dif.seq_num
+_struct_ref_seq_dif.pdbx_pdb_ins_code
+_struct_ref_seq_dif.pdbx_seq_db_name
+_struct_ref_seq_dif.pdbx_seq_db_accession_code
+_struct_ref_seq_dif.db_mon_id
+_struct_ref_seq_dif.pdbx_seq_db_seq_num
+_struct_ref_seq_dif.details
+_struct_ref_seq_dif.pdbx_auth_seq_num
+_struct_ref_seq_dif.pdbx_ordinal
+1 TEST GLY A 1 ? TEST UNIP00001 GLY 1 'note A' 1 1
+2 TEST GLY B 1 ? TEST UNIP00001 GLY 1 'note B' 1 2
+'''
+        block = gemmi.cif.read_string(source)[0]
+        st = gemmi.make_structure_from_block(block)
+        self.assertEqual(len(st.entities), 2)
+        self.assertEqual(len(st.seqadv), 2)
+        self.assertEqual(st.entities[0].subchains, ['A'])
+        self.assertEqual(st.entities[1].subchains, ['B'])
+        st.setup_entities()
+        self.assertEqual(len(st.entities), 1)
+        self.assertEqual(st.entities[0].subchains, ['A', 'B'])
+        doc = st.make_mmcif_document()
+        out = doc[0]
+        ref_ids = list(out.find_values('_struct_ref_seq.align_id'))
+        ref_strands = list(out.find_values('_struct_ref_seq.pdbx_strand_id'))
+        adv_ids = list(out.find_values('_struct_ref_seq_dif.align_id'))
+        adv_strands = list(out.find_values('_struct_ref_seq_dif.pdbx_pdb_strand_id'))
+        self.assertEqual(ref_ids, ['1', '2'])
+        self.assertEqual(ref_strands, ['A', 'B'])
+        self.assertEqual(adv_ids, ['1', '2'])
+        self.assertEqual(adv_strands, ['A', 'B'])
+        # Guard the general invariant: no SEQADV row may have a dangling
+        # align_id and its strand must match the alignment's strand.
+        for align_id, strand in zip(adv_ids, adv_strands):
+            self.assertIn(align_id, ref_ids)
+            self.assertEqual(ref_strands[ref_ids.index(align_id)], strand)
+
     def test_seqadv_field_limits(self):
         # An overlong comment is truncated, not an error (MODRES behaves the
         # same way), and only the comment columns are upper-cased.

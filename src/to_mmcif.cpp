@@ -615,7 +615,8 @@ void write_struct_sites(const Structure& st, cif::Block& block) {
 // actually emitted for this strand, database and accession.
 using SeqAdvRefs = std::map<std::tuple<std::string, std::string, std::string>, std::string>;
 
-static void write_seqadv(const Structure& st, cif::Block& block, const SeqAdvRefs& refs) {
+static void write_seqadv(const Structure& st, cif::Block& block, const SeqAdvRefs& refs,
+                         const std::set<std::string>& written_align_ids) {
   if (st.seqadv.empty()) {
     block.find_mmcif_category("_struct_ref_seq_dif.").erase();
     return;
@@ -637,10 +638,19 @@ static void write_seqadv(const Structure& st, cif::Block& block, const SeqAdvRef
       ordinal = next;
     }
     std::string align_id = adv.align_id;
-    if (align_id.empty()) {
+    // Only refer to an align_id that is actually written to _struct_ref_seq.
+    // Otherwise (e.g. once entities were merged or for PDB input) fall back
+    // to an unambiguous strand + database + accession match, so that no
+    // _struct_ref_seq_dif row is left with a dangling alignment ID.
+    if (!written_align_ids.count(align_id)) {
       auto it = refs.find({adv.chain_name, adv.db_name, adv.db_accession});
       if (it != refs.end())
         align_id = it->second;
+      else if (!written_align_ids.empty())
+        // An alignment table exists, so a non-written ID would be dangling.
+        align_id.clear();
+      // Without any written alignment (a lone SEQADV annotation) the stored
+      // ID is kept as read, so the annotation round-trips unchanged.
     }
     loop.add_row({string_or_qmark(align_id), string_or_qmark(adv.entry_id),
                   string_or_dot(adv.mon_id), qchain(adv.chain_name),
@@ -779,7 +789,7 @@ void update_mmcif_block(const Structure& st, cif::Block& block, MmcifOutputGroup
         "pdbx_auth_seq_align_beg", "pdbx_seq_align_beg_ins_code",
         "pdbx_auth_seq_align_end", "pdbx_seq_align_end_ins_code"});
     SeqAdvRefs adv_refs;
-    std::set<std::string> reserved_ids, reused_ids;
+    std::set<std::string> reserved_ids, reused_ids, written_align_ids;
     for (const SeqAdv& adv : st.seqadv)
       reserved_ids.insert(adv.align_id);
     int counter = 0;
@@ -827,6 +837,7 @@ void update_mmcif_block(const Structure& st, cif::Block& block, MmcifOutputGroup
             if (!pos.second)
               pos.first->second.clear();  // ambiguous
           }
+          written_align_ids.insert(align_id);
           seq_loop.add_row({cif::quote(align_id),
                             std::to_string(counter),
                             qchain(strand),  // pdbx_strand_id
@@ -862,7 +873,7 @@ void update_mmcif_block(const Structure& st, cif::Block& block, MmcifOutputGroup
             if (reserved_ids.count(orig.first) && reused_ids.insert(orig.first).second)
               add_alignment(orig.second, nullptr, orig.first);
       }
-    write_seqadv(st, block, adv_refs);
+    write_seqadv(st, block, adv_refs, written_align_ids);
   }
   if (st.models.empty())
     return;
