@@ -1813,9 +1813,10 @@ The logger is set in the constructor and can be changed at any point:
 All values are checked. If one item has many invalid values,
 only the first 10 are logged, followed by the count of the rest
 (`max_per_item` changes this number; 0 means all).
-To get the problems as a list, rather than as messages, use `find_issues()`.
+To get the problems as a list, use `find_issues()`.
 It validates the document in the same way as `validate_cif()`
-and returns a list of `DdlIssue` objects:
+(and, like it, sends the messages to the logger, which can be silenced
+with `set_logger((None, 0))`) and returns a list of `DdlIssue` objects:
 
 .. doctest::
 
@@ -1829,8 +1830,12 @@ as do the duplicated keys of one loop and the missing parents of one item.
 `count` is the number of occurrences and `examples` lists the first ones
 (at most `max_per_item`), each with its `row` in the loop and its `text`.
 Each issue also has `block` (the block name) and `message`
-(the message that is logged; for grouped issues it gives the count
-and the first occurrence).
+(the message that is logged, for grouped issues the message of the first
+occurrence; only the messages about duplicated keys and missing parents
+also give the count).
+For missing items, keys, values and categories, `profiles` names the
+mandatory profiles (described :ref:`below <ddl2>`) that require them,
+separated by commas.
 Problems that are only reported, such as unknown tags (`UnknownTag`),
 duplicated keys (`DuplicatedKey`) and missing parents (`MissingParent`),
 have `is_error` set to False. A missing mandatory item (`MissingItem`)
@@ -1846,8 +1851,15 @@ These correspond to the optional checks listed in the documentation
 of the :ref:`gemmi validate <gemmi-validate>` subcommand.
 In C++, these are member variables that can be set directly.
 In Python, they are set through keyword arguments in the constructor
-(except for `use_deposition_checks` and `mandatory_profiles`,
+(except for `use_deposition_checks`, `max_per_item` and `mandatory_profiles`,
 which are set directly).
+Note that the defaults differ: in C++ and in `gemmi validate`
+the context check (`use_context`, `-c`) and the parent check
+(`use_parents` in C++, `-p`) are off, while in Python `Ddl()`
+turns both on (`use_context=True, use_linked_groups=True`;
+the keyword `use_linked_groups` corresponds to `use_parents`).
+To validate a file in Python in the same way as `gemmi validate`, use
+`cif.Ddl(logger, use_context=False, use_linked_groups=False)`.
 
 The minimal example above used a contrived dictionary. Normally, you will
 use a dictionary downloaded from the IUCr, wwPDB or another source --
@@ -1916,7 +1928,8 @@ have different requirements. `Ddl` checks the mandatory items of one or more
   _gemmi_profile_category.mandatory_code
   atom_site  yes
 
-A user profile starts from `archive`, `deposition` or `none` (no item is
+A user profile (a block in such a file) starts from `archive`,
+`deposition` or `none` (no item is
 mandatory, apart from category keys) and changes the items listed in it to `no`, `yes` (the item
 must be present, but it can be `?` or `.`) or `value` (the item must be
 present and none of its values can be `?` or `.`).
@@ -1935,7 +1948,12 @@ so read the dictionaries first:
 
 When more than one profile is checked, each message names the profiles
 that require the item. In `gemmi validate`, profiles are chosen with
-`--mandatory=deposition` or `--mandatory=FILE` (the option can be repeated).
+`--mandatory=archive`, `--mandatory=deposition` or `--mandatory=FILE`
+(the option can be repeated; any other value is read as a file name,
+so `none` can only be the base of a profile in a file).
+In Python, user profiles can be added only from a CIF document,
+with `read_mandatory_profiles()`; `add_mandatory_profile()` and
+the `MandatoryProfile` structure are available only in C++.
 This is independent of `--deposition-values`, which uses the deposition
 types, ranges and enumerations.
 
@@ -1951,8 +1969,11 @@ The PDB's own validation software (CifCheck from
 `mmcif-dict-suite <https://sw-tools.rcsb.org/apps/MMCIF-DICT-SUITE/>`_)
 checks for the presence of parent tags but has a long list of arbitrary
 exceptions hardcoded into the program, otherwise most of the files from
-the PDB wouldn't validate. In gemmi, the relationships are not checked
-by default, but there is an option for it (`-p` in `gemmi validate`).
+the PDB wouldn't validate. In `gemmi validate` and in C++, the relationships
+are not checked by default, but there is an option for it (`-p` in
+`gemmi validate`, `use_parents` in C++). The Python `Ddl()` checks them
+unless `use_linked_groups=False` is given.
+Missing parents are only reported; they don't make the validation fail.
 
 In some cases, broken relationships are fixable. In others, there is a
 fundamental mismatch between the design of the mmCIF schema and the capabilities
