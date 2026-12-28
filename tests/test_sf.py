@@ -136,5 +136,30 @@ class TestEnsureAsuPhaseShift(unittest.TestCase):
     def test_fdd2(self):
         self.check('F d d 2', (40, 50, 60, 90, 90, 90))
 
+class TestChargedAtoms(unittest.TestCase):
+    def test_same_element_with_two_charges(self):
+        # iron atoms with different charges at the origin of a P 1 cell
+        def calculate(charges):
+            pdb = ('CRYST1   20.000   20.000   20.000'
+                   '  90.00  90.00  90.00 P 1\n')
+            for n, charge in enumerate(charges):
+                pdb += ('HETATM%5d FE    FE A   1       0.000   0.000   0.000'
+                        '  1.00 20.00          FE%s\n'
+                        % (n + 1, '%d+' % charge if charge else '  '))
+            st = gemmi.read_pdb_string(pdb)
+            calc = gemmi.StructureFactorCalculatorX(st.cell)
+            return calc.calculate_sf_from_model(st[0], [2, 0, 0])
+        ignore_charge = gemmi.IT92_get_ignore_charge()
+        gemmi.IT92_set_ignore_charge(False)
+        try:
+            single = {charge: calculate([charge]) for charge in (0, 2, 3)}
+            self.assertGreater(abs(single[2] - single[3]), 0.1)
+            for charges in ([2, 3], [3, 2], [0, 2], [2, 0, 3]):
+                expected = sum(single[charge] for charge in charges)
+                self.assertAlmostEqual(calculate(charges), expected,
+                                       delta=1e-6, msg=str(charges))
+        finally:
+            gemmi.IT92_set_ignore_charge(ignore_charge)
+
 if __name__ == '__main__':
     unittest.main()

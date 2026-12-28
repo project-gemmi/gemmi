@@ -54,21 +54,36 @@ public:
     stol2_ = (coef_type) cell_.calculate_stol_sq(hkl);
     scattering_factors_.clear();
     scattering_factors_.resize(addends.size(), 0.);
+    ion_scattering_factors_.clear();
   }
 
   /// @brief Return scattering factor for element at current (sin θ/λ)².
-  /// Lazily computes and caches the result.
+  /// Lazily computes and caches the result, separately for each element and charge.
   /// @param element The chemical element.
   /// @param charge Formal charge (signed char; 0 = neutral atom).
   /// @return Scattering factor value.
   double get_scattering_factor(Element element, signed char charge) {
-    double& sfactor = scattering_factors_[element.ordinal()];
-    if (sfactor == 0.) {
+    double* sfactor = nullptr;
+    if (charge == 0) {
+      sfactor = &scattering_factors_[element.ordinal()];
+    } else {
+      // charged atoms are few, so they are kept in a short list
+      for (IonFactor& ion : ion_scattering_factors_)
+        if (ion.el == element.elem && ion.charge == charge) {
+          sfactor = &ion.value;
+          break;
+        }
+      if (!sfactor) {
+        ion_scattering_factors_.push_back({element.elem, charge, 0.});
+        sfactor = &ion_scattering_factors_.back().value;
+      }
+    }
+    if (*sfactor == 0.) {
       if (!Table::has(element.elem))
         fail("Missing scattering factor for ", element.name());
-      sfactor = Table::get(element.elem, charge).calculate_sf(stol2_) + addends.get(element);
+      *sfactor = Table::get(element.elem, charge).calculate_sf(stol2_) + addends.get(element);
     }
-    return sfactor;
+    return *sfactor;
   }
 
   /// @brief Isotropic Debye-Waller factor exp(-B·stol²) for a small-molecule site.
@@ -203,9 +218,15 @@ public:
   }
 
 private:
+  struct IonFactor {
+    El el;
+    signed char charge;
+    double value;
+  };
   const UnitCell& cell_;
   coef_type stol2_;
-  std::vector<double> scattering_factors_;
+  std::vector<double> scattering_factors_;  // neutral atoms, by element ordinal
+  std::vector<IonFactor> ion_scattering_factors_;
 public:
   /// Addends object for anomalous scattering corrections (usually f' for X-rays).
   /// Public and mutable by the caller.
