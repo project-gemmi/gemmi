@@ -1274,6 +1274,23 @@ aln1 ref_a 1 1 3 3 1 1
                          SHORT_SSBOND.splitlines()[0]
                          + "                          1555   1555  2.06  ")
 
+    def test_short_records(self):
+        # Records cut short after the last field present (as is common for
+        # right-trimmed lines). Run under valgrind to see reads past the end.
+        st = gemmi.read_pdb_string('REMARK   2 ANGSTROM\n'
+                                   'SITE     1 AC1  1 HOH\n'
+                                   'CISPEP   1 CYS A    6    CYS A   11\n'
+                                   + SHORT_SSBOND)
+        self.assertEqual(st.resolution, 0)
+        member = st.sites[0].members[0]
+        self.assertEqual(member.auth.res_id.name, 'HOH')
+        self.assertEqual(member.auth.chain_name, '')
+        cispep = st.cispeps[0]
+        self.assertEqual(str(cispep.partner_c.res_id), '6(CYS)')
+        self.assertEqual(cispep.partner_n.chain_name, 'A')
+        self.assertEqual(str(cispep.partner_n.res_id), '11(CYS)')
+        self.assertEqual(cispep.reported_angle, 0)
+
     def test_link_to_altloc_atoms(self):
         # LINK has no altlocs, NE2 is present only as A and B
         st = gemmi.read_pdb_string(LINK_TO_ALTLOCS)
