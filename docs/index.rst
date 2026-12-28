@@ -29,7 +29,7 @@ open-source CIF parser).
 Gemmi is open-source (`MPL <https://www.mozilla.org/en-US/MPL/2.0/>`_)
 and portable -- it runs on Linux, Windows, macOS and even inside a web
 browser when compiled :ref:`to WebAssembly <webassembly>`.
-It is written in C++14, with Python (3.8+) bindings
+It is written in C++14, with Python (3.9+) bindings
 and a partial C and Fortran 2003 interface.
 
 The project also maintains `web-based tools <https://project-gemmi.github.io/wasm/>`_

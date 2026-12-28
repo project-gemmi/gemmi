@@ -127,7 +127,7 @@ The parser supports the CIF 1.1 spec and some extras.
 Currently, it is available as:
 
 * C++14 header-only library, and
-* Python (3.8+) extension module.
+* Python (3.9+) extension module.
 
 We use it to read:
 

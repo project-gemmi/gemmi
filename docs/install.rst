@@ -105,7 +105,7 @@ To install NumPy together with gemmi, run::
 
     pip install "gemmi[numpy]"
 
-Gemmi 0.7+ supports only Python 3.8+.
+Gemmi 0.7.5 and later require Python 3.9+ (0.7.0 to 0.7.4: Python 3.8+).
 
 Other binaries
 ~~~~~~~~~~~~~~
