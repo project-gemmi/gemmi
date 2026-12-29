@@ -549,6 +549,20 @@ class TestConversion(unittest.TestCase):
         check_unmerged(self.make_old_style_rblock(
             rows + ['1 1 1 1 2 3 o 110 11'], values))
 
+        # exact copies of rows
+        rows = ['1 1 1 %d 2 3 %d 10' % (h, 100 + h) for h in range(8)]
+        check(self.make_old_style_rblock(rows + rows[:1], hm=ortho),
+              ['IMEAN', 'SIGIMEAN'], 8)
+        check(self.make_old_style_rblock(rows + rows, hm=ortho),
+              ['IMEAN', 'SIGIMEAN'], 8)
+
+        # only a small fraction (below 3%) of reflections is repeated
+        rows = ['1 1 1 %d 2 3 %d 10' % (h, 100 + h) for h in range(96)]
+        repeats = ['1 1 1 %d -2 -3 99 9' % h for h in range(1, 5)]
+        check(self.make_old_style_rblock(rows + repeats[:2], hm=ortho),
+              ['IMEAN', 'SIGIMEAN'], 96)
+        check_unmerged(self.make_old_style_rblock(rows + repeats, hm=ortho))
+
     # flake8: noqa: E501
     def test_history_parsing(self):
         h1 = ['From AIMLESS, version 0.8.2, run on  1/ 3/2025 at 17:08:11',

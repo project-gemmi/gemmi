@@ -207,22 +207,27 @@ _refln.index_h
 _refln.index_k
 _refln.index_l
 """
-        text = (header % 'merged' + '_refln.F_meas_au\n_refln.F_meas_sigma_au\n'
-                '1 2 3 10 1\n2 0 1 7 1\n' +
-                header % 'unmerged' + '_refln.intensity_meas\n_refln.intensity_sigma\n'
-                '1 2 3 100 10\n1 2 3 110 11\n2 0 1 50 5\n')
+        unmerged = ('_refln.intensity_meas\n_refln.intensity_sigma\n'
+                    '1 2 3 100 10\n1 2 3 110 11\n2 0 1 50 5\n')
+        merged = ('_refln.F_meas_au\n_refln.F_meas_sigma_au\n'
+                  '1 2 3 10 1\n2 0 1 7 1\n')
+        text = ''.join([header % 'merged', merged,
+                        header % 'unmerged', unmerged,
+                        header % 'unmerged2', unmerged])
         with tempfile.TemporaryDirectory() as tmp_dir:
             cif_path = os.path.join(tmp_dir, 'in.cif')
             mtz_path = os.path.join(tmp_dir, 'out.mtz')
             with open(cif_path, 'w') as f:
                 f.write(text)
             args = [GEMMI_PROGRAM, 'cif2mtz', cif_path, mtz_path]
-            for blocks in ['-B1', '-B2'], ['-B2', '-B1']:
+            for blocks, data in [(['-B1', '-B2'], b'merged and unmerged'),
+                                 (['-B2', '-B1'], b'merged and unmerged'),
+                                 (['-B2', '-B3'], b'unmerged'),
+                                 (['-B2', '-B3', '--unmerged'], b'unmerged')]:
                 p = subprocess.run(args + blocks, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT)
                 self.assertEqual(p.returncode, 1)
-                self.assertIn(b'ERROR: cannot combine merged and unmerged data',
-                              p.stdout)
+                self.assertIn(b'ERROR: cannot combine %s data' % data, p.stdout)
                 self.assertFalse(os.path.exists(mtz_path))
             subprocess.check_output(args + ['-B1', '-B2', '--refln-to=normal'],
                                     stderr=subprocess.STDOUT)

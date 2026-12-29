@@ -12,7 +12,7 @@
 #ifndef GEMMI_CIF2MTZ_HPP_
 #define GEMMI_CIF2MTZ_HPP_
 
-#include <algorithm>     // for all_of
+#include <algorithm>     // for all_of, equal
 #include <array>
 #include <map>
 #include <set>
@@ -59,11 +59,16 @@ inline bool possible_old_style(const ReflnBlock& rb, DataType data_type) {
   return true;
 }
 
-/// @brief Check if any reflection was observed more than once in _refln.
+/// @brief Check if _refln has repeated observations of the same reflections.
 ///
 /// Used to tell unmerged data from merged data in which HKLs repeat under
-/// symmetry for other reasons. These do not count as repeated observations:
+/// symmetry for other reasons. Merged data may also have a few duplicated
+/// reflections, so repeated observations must make up at least 3% of the rows
+/// with intensities. (In old-style blocks from the PDB it is below 1% in merged
+/// data and above 10% in unmerged data.)
+/// These do not count as repeated observations:
 /// - rows without any intensity (both intensity_meas and intensity_sigma null),
+/// - exact copies of the row in which the reflection was first listed,
 /// - rows that differ in crystal_id, wavelength_id or scale_group_code
 ///   (several merged datasets in one loop),
 /// - a pair of Friedel mates, (h k l) and (-h -k -l), also when the reflection
@@ -71,7 +76,7 @@ inline bool possible_old_style(const ReflnBlock& rb, DataType data_type) {
 ///
 /// @param loop The _refln loop
 /// @param sg Space group (null → false is returned)
-/// @return true if at least one reflection has repeated observations
+/// @return true if at least 3% of the observations are repeated ones
 inline bool has_repeated_observations(const cif::Loop& loop, const SpaceGroup* sg) {
   if (!sg)
     return false;
@@ -90,7 +95,8 @@ inline bool has_repeated_observations(const cif::Loop& loop, const SpaceGroup* s
       return false;
 
   struct Seen {
-    Miller hkl;     // original indices of the first observation
+    Miller hkl;  // original indices of the first observation
+    const std::string* row;
     bool has_mate;  // the other one was (-h -k -l)
   };
   // separate maps for F+ and F-
@@ -99,11 +105,14 @@ inline bool has_repeated_observations(const cif::Loop& loop, const SpaceGroup* s
   ReciprocalAsu asu(sg);
   GroupOps gops = sg->operations();
   bool centric = gops.is_centrosymmetric();
+  size_t observed = 0;
+  size_t repeated = 0;
   for (size_t i = 0; i < loop.values.size(); i += loop.width()) {
     const std::string* row = &loop.values[i];
     if (std::all_of(value_pos.begin(), value_pos.end(),
                     [&](int pos) { return pos == -1 || cif::is_null(row[pos]); }))
       continue;
+    ++observed;
     std::array<std::string, 3> group;
     for (size_t j = 0; j < 3; ++j)
       if (group_pos[j] != -1)
@@ -113,15 +122,16 @@ inline bool has_repeated_observations(const cif::Loop& loop, const SpaceGroup* s
       hkl[j] = cif::as_int(row[hkl_pos[j]]);
     auto hkl_sign = asu.to_asu_sign(hkl, gops);
     bool plus = hkl_sign.second || centric;
-    auto r = groups[group][plus ? 0 : 1].emplace(hkl_sign.first, Seen{hkl, false});
-    if (r.second)
-      continue;
+    auto r = groups[group][plus ? 0 : 1].emplace(hkl_sign.first, Seen{hkl, row, false});
     Seen& first = r.first->second;
-    if (first.has_mate || hkl != Miller{{-first.hkl[0], -first.hkl[1], -first.hkl[2]}})
-      return true;
-    first.has_mate = true;
+    if (r.second || std::equal(row, row + loop.width(), first.row))
+      continue;
+    if (!first.has_mate && hkl == Miller{{-first.hkl[0], -first.hkl[1], -first.hkl[2]}})
+      first.has_mate = true;
+    else
+      ++repeated;
   }
-  return false;
+  return repeated != 0 && repeated >= 0.03 * observed;
 }
 
 
