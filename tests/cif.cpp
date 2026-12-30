@@ -257,24 +257,30 @@ _atom_site.pdbx_PDB_model_num
 3 C CA . ALA A 2 10 A 2 0 0 1
 4 C CA . SER A 2 10 A 3 0 0 1
 5 C CA . SER A 3  . A 4 0 0 1
-6 N N  . ALA A 2 10 a 5 0 0 1
-7 C CA . ALA B 2 10 a 6 0 0 1
-8 N N  . ALA 'B' 2 10 a 7 0 0 1
-9 C CA . ALA 'B' 2 10 a 8 0 0 2
+6 C CA . ALA A 4 12 ? 5 0 0 1
+7 N N  . ALA A 2 10 a 6 0 0 1
+8 N N  . SER A 3  3 A 7 0 0 1
+9 N N  . ALA A 4 12 ? 8 0 0 1
+10 C CA . ALA B 2 10 a 9 0 0 1
+11 N N  . ALA 'B' 2 10 a 10 0 0 1
+12 C CA . ALA 'B' 2 10 a 11 0 0 2
 )");
   auto st = gemmi::make_structure_from_block(doc.sole_block());
   REQUIRE_EQ(st.models.size(), 2);
   REQUIRE_EQ(st.models[0].chains.size(), 2);
   CHECK_EQ(st.models[0].chains[1].residues.at(0).atoms.size(), 2);
-  CHECK_EQ(st.models[1].chains.at(0).residues.at(0).atoms.at(0).serial, 9);
+  CHECK_EQ(st.models[1].chains.at(0).residues.at(0).atoms.at(0).serial, 12);
   const auto& residues = st.models.at(0).chains.at(0).residues;
-  REQUIRE_EQ(residues.size(), 4);
+  REQUIRE_EQ(residues.size(), 5);
   CHECK_EQ(residues[0].atoms.size(), 2);
   CHECK_EQ(residues[1].seqid.icode, 'A');
   REQUIRE_EQ(residues[1].atoms.size(), 2);
-  CHECK_EQ(residues[1].atoms[1].serial, 6);
+  CHECK_EQ(residues[1].atoms[1].serial, 7);
   CHECK_EQ(residues[2].name, "SER");
   CHECK_EQ(*residues[3].seqid.num, 3);
+  CHECK_EQ(residues[3].atoms.at(1).serial, 8);
+  CHECK_EQ(*residues[4].seqid.num, 12);
+  CHECK_EQ(residues[4].atoms.at(1).serial, 9);
 }
 
 TEST_CASE("Intensities::import_f_squared_from_mmcif") {

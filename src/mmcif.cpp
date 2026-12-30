@@ -1,6 +1,7 @@
 // Copyright 2017-2023 Global Phasing Ltd.
 
 #include <gemmi/mmcif.hpp>   // for string_to_int
+#include <algorithm>         // for min, max
 #include <array>
 #include <cmath>             // for NAN
 #include <unordered_map>
@@ -1048,6 +1049,7 @@ void read_atom_sites(cif::Block& block, Structure& st) {
         Model *model = nullptr;
         Chain *chain = nullptr;
         Residue *resi = nullptr;
+        int min_seq_num = 0, max_seq_num = 0;
         size_t prev_gap = 0;
         const std::string* prev_ins = nullptr;
         std::string model_num;
@@ -1079,7 +1081,16 @@ void read_atom_sites(cif::Block& block, Structure& st) {
                                            cif::as_string(seq_id.get(gap)),
                                            ins);
                 if (!resi || !resi->matches(rid)) {
-                    resi = chain->find_or_add_residue(rid);
+                    // A number outside this chain's range cannot match an earlier residue.
+                    const int num = *rid.seqid.num;
+                    if (!resi || num < min_seq_num || num > max_seq_num) {
+                        min_seq_num = resi ? std::min(min_seq_num, num) : num;
+                        max_seq_num = resi ? std::max(max_seq_num, num) : num;
+                        chain->residues.emplace_back(rid);
+                        resi = &chain->residues.back();
+                    } else {
+                        resi = chain->find_or_add_residue(rid);
+                    }
                     if (resi->atoms.empty()) {
                         if (row.has2(kLabelSeqId))
                             resi->label_seq = cif::as_int(row[kLabelSeqId]);
