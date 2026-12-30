@@ -6,6 +6,7 @@
 #include <gemmi/refln.hpp>     // for ReflnBlock
 #include <gemmi/intensit.hpp>  // for Intensities
 #include <gemmi/ddl.hpp>
+#include <gemmi/mmcif.hpp>
 
 namespace cif = gemmi::cif;
 
@@ -233,6 +234,47 @@ TEST_CASE("DDL2 invalid values in text fields are reported in full") {
   CHECK(messages[2].find("_a.e: bad is not one of the allowed values:\n") != std::string::npos);
   CHECK(messages[3].find("_a.e: ;x\ny\n; is not one of the allowed values (see above)")
         != std::string::npos);
+}
+
+TEST_CASE("mmCIF residue fields changing between consecutive atoms") {
+  auto doc = cif::read_string(R"(data_test
+loop_
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.auth_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.pdbx_PDB_model_num
+1 C CA . ALA A 1 10 ? 0 0 0 1
+2 N N  . ALA A 1 10 ? 1 0 0 1
+3 C CA . ALA A 2 10 A 2 0 0 1
+4 C CA . SER A 2 10 A 3 0 0 1
+5 C CA . SER A 3  . A 4 0 0 1
+6 N N  . ALA A 2 10 a 5 0 0 1
+7 C CA . ALA B 2 10 a 6 0 0 1
+8 N N  . ALA 'B' 2 10 a 7 0 0 1
+9 C CA . ALA 'B' 2 10 a 8 0 0 2
+)");
+  auto st = gemmi::make_structure_from_block(doc.sole_block());
+  REQUIRE_EQ(st.models.size(), 2);
+  REQUIRE_EQ(st.models[0].chains.size(), 2);
+  CHECK_EQ(st.models[0].chains[1].residues.at(0).atoms.size(), 2);
+  CHECK_EQ(st.models[1].chains.at(0).residues.at(0).atoms.at(0).serial, 9);
+  const auto& residues = st.models.at(0).chains.at(0).residues;
+  REQUIRE_EQ(residues.size(), 4);
+  CHECK_EQ(residues[0].atoms.size(), 2);
+  CHECK_EQ(residues[1].seqid.icode, 'A');
+  REQUIRE_EQ(residues[1].atoms.size(), 2);
+  CHECK_EQ(residues[1].atoms[1].serial, 6);
+  CHECK_EQ(residues[2].name, "SER");
+  CHECK_EQ(*residues[3].seqid.num, 3);
 }
 
 TEST_CASE("Intensities::import_f_squared_from_mmcif") {
