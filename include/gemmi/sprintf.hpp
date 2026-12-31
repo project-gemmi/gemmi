@@ -64,6 +64,12 @@ inline std::string to_str(float d) {
   return std::string(buf, len > 0 ? len : 0);
 }
 
+/// Format a finite value for exact reconstruction with the CIF number reader.
+/// Nonfinite values retain the conventional to_str() spelling.
+GEMMI_DLL std::string to_str_exact(double value);
+/// As above, preserving the original float precision.
+GEMMI_DLL std::string to_str_exact(float value);
+
 /// @brief Convert a double to a string with specified decimal precision
 /// @tparam Prec decimal precision (0-6 places after decimal point)
 /// @param d the double value to convert
