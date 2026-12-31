@@ -274,7 +274,7 @@ void ChemMod::apply_to(ChemComp& chemcomp, ChemComp::Group alias_group) const {
       const std::string& new_id = real(mod.new_id);
       if (!new_id.empty() && !chemcomp.has_atom(new_id))
         chemcomp.atoms.push_back({new_id, "", mod.el,
-                                  std::isnan(mod.charge) ? mod.charge : 0,
+                                  std::isnan(mod.charge) ? 0 : mod.charge,
                                   mod.chem_type, "", Position()});
       continue;
     }

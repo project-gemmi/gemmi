@@ -240,3 +240,22 @@ TEST_CASE("ChemLink::calculate_score") {
   CHECK(score(1e-9) == -94);
   CHECK(score(NAN) == -94);
 }
+
+TEST_CASE("ChemMod::apply_to charge of added atoms") {
+  gemmi::ChemComp cc;
+  cc.name = "AAA";
+  gemmi::ChemMod mod;
+  mod.id = "TEST";
+  // added atoms: explicit charge is kept, a missing charge gives 0
+  mod.atom_mods.push_back({'a', "", "OXT", gemmi::El::O, -0.5f, ""});
+  mod.atom_mods.push_back({'a', "", "HX1", gemmi::El::H, NAN, ""});
+  mod.apply_to(cc, gemmi::ChemComp::Group::Null);
+  REQUIRE(cc.atoms.size() == 2);
+  CHECK(cc.atoms[0].id == "OXT");
+  CHECK(cc.atoms[0].charge == -0.5f);
+  CHECK(cc.atoms[1].id == "HX1");
+  CHECK(cc.atoms[1].charge == 0.0f);
+  // an atom that the component already has is not added again
+  mod.apply_to(cc, gemmi::ChemComp::Group::Null);
+  CHECK(cc.atoms.size() == 2);
+}

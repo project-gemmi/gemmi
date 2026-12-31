@@ -503,12 +503,12 @@ struct ChemComp {
     Dna,          ///< DNA nucleotide
     Rna,          ///< RNA nucleotide
     DnaRna,       ///< DNA/RNA mixed nucleotide
-    SDnaRna,      ///< Phosphorothioate DNA/RNA nucleotide
     Pyranose,     ///< Pyranose sugar ring
     Ketopyranose, ///< Ketopyranose sugar ring
     Furanose,     ///< Furanose sugar ring
     NonPolymer,   ///< Non-polymer ligand
-    Null          ///< Unset or unknown group
+    Null,         ///< Unset or unknown group
+    SDnaRna       ///< Phosphorothioate DNA/RNA nucleotide
   };
 
   /// Atom in a chemical component.
@@ -529,12 +529,16 @@ struct ChemComp {
   /// Atom naming aliasing for a specific polymer group.
   struct Aliasing {
     Group group;  ///< Polymer group this aliasing applies to
-    /// Pairs of (chem_comp name, standard name in this group)
+    /// Pairs of (chem_comp name, standard name in this group).
+    /// An empty chem_comp name (null atom_id in _chem_comp_alias) means that
+    /// the monomer has no atom for the standard name, which blocks links
+    /// that need this atom.
     std::vector<std::pair<std::string, std::string>> related;
 
     /// @brief Find chem_comp name from standard atom name.
     /// @param atom_id Standard atom name (e.g., "CA" for peptide).
-    /// @return Pointer to the chem_comp atom name, or nullptr if not in aliasing.
+    /// @return Pointer to the chem_comp atom name (empty if the atom is
+    ///         blocked, see `related`), or nullptr if not in aliasing.
     const std::string* name_from_alias(const std::string& atom_id) const {
       for (const auto& item : related)
         if (item.second == atom_id)
@@ -693,6 +697,18 @@ struct ChemComp {
   /// @return True if group is Peptide, PPeptide, or MPeptide.
   static bool is_peptide_group(Group g) {
     return g == Group::Peptide || g == Group::PPeptide || g == Group::MPeptide;
+  }
+
+  /// @brief Check if aliasing describes an alternative peptide linkage.
+  /// On a peptide-group monomer, an aliasing of another peptide group
+  /// (other than the generic Peptide) describes a different backbone,
+  /// e.g. the side chain of an N-substituted lysine as an M-peptide.
+  /// Such aliasing is not used for the main polymer link.
+  /// @param a Aliasing of this monomer.
+  /// @return True if a is an alternative peptide linkage of this monomer.
+  bool is_alternative_aliasing(const Aliasing& a) const {
+    return is_peptide_group(group) && is_peptide_group(a.group) &&
+           a.group != group && a.group != Group::Peptide;
   }
 
   /// @brief Check if group is a nucleic acid variant.
