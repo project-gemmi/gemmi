@@ -765,11 +765,13 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
     }
   }
 
-  // DBREF[12], SEQRES
-  if (opt.seqres_records && !st.models.empty()) {
+  // DBREF[12], SEQADV, SEQRES
+  if (opt.seqres_records) {
     std::vector<const Entity*> entity_list;
-    entity_list.reserve(st.models[0].chains.size());
-    for (const Chain& ch : st.models[0].chains) {
+    size_t n_chains = st.models.empty() ? 0 : st.models[0].chains.size();
+    entity_list.reserve(n_chains);
+    for (size_t i = 0; i != n_chains; ++i) {
+      const Chain& ch = st.models[0].chains[i];
       const Entity* entity = st.get_entity_of(ch.get_polymer());
       // If the input pdb file has no TER records the subchains and entities
       // are not setup automatically. In such case it is possible to call
@@ -830,6 +832,36 @@ void write_pdb(const Structure& st, std::ostream& os, PdbWriteOptions opt) {
                   dbref.accession_code.c_str(), *begin.num, *end.num);
         }
       }
+    // SEQADV is a header record; it need not refer to a modelled residue.
+    // It is an annotation: an overlong comment is truncated, but an
+    // identifier that does not fit would name a different record, so omit
+    // that row rather than silently truncating it.
+    for (const SeqAdv& adv : st.seqadv) {
+      if (adv.entry_id.size() > 4 || adv.mon_id.size() > 3 ||
+          adv.chain_name.size() > 2 || adv.auth_seq_num.size() > 4 ||
+          adv.ins_code.size() > 1 || adv.db_name.size() > 4 ||
+          adv.db_accession.size() > 9 || adv.db_mon_id.size() > 3 ||
+          adv.db_seq_num.size() > 5) {
+        continue;
+      }
+      // Only the comment is upper-cased; identifiers keep their case.
+      // The WRITELN macro above pads short output with spaces; do the same
+      // by hand so the fixed-width record is exactly 80 columns.
+      char buf2[81] = {0};
+      int n = snprintf(buf2, sizeof buf2,
+              "SEQADV %4.4s %3.3s%2.2s %4.4s%-1.1s %-4.4s %-9.9s %3.3s %5.5s %.21s",
+              adv.entry_id.c_str(), adv.mon_id.c_str(),
+              adv.chain_name.c_str(), adv.auth_seq_num.c_str(),
+              adv.ins_code.c_str(), adv.db_name.c_str(),
+              adv.db_accession.c_str(), adv.db_mon_id.c_str(),
+              adv.db_seq_num.c_str(), adv.details.c_str());
+      if (n < 80)
+        std::memset(buf2 + n, ' ', 80 - n);
+      for (int i = 49; i != 70; ++i)  // comment columns only
+        if (buf2[i] >= 'a' && buf2[i] <= 'z') buf2[i] -= 0x20;
+      buf2[80] = '\n';
+      os.write(buf2, 81);
+    }
     // SEQRES
     for (size_t i = 0; i != entity_list.size(); ++i)
       if (const Entity* entity = entity_list[i]) {

@@ -298,6 +298,12 @@ void deduplicate_entities(Structure& st) {
         if (j->polymer_type == i->polymer_type &&
             j->full_sequence == i->full_sequence &&
             j->dbrefs == i->dbrefs) {
+          // Keep the alignments of both entities: their strands are merged
+          // below, so their _struct_ref_seq and _struct_ref_seq_dif (SEQADV)
+          // records must keep referring to the same align_id.
+          for (size_t k = 0; k != i->dbrefs.size(); ++k)
+            for (const auto& align : j->dbrefs[k].align_ids)
+              i->dbrefs[k].align_ids.emplace(align.first, align.second);
           vector_move_extend(i->subchains, std::move(j->subchains));
           st.entities.erase(j--);
         }

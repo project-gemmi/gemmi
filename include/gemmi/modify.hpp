@@ -205,6 +205,8 @@ inline void rename_chain(Structure& st, const std::string& old_name,
   process_addresses(st, [&](AtomAddress& aa) { update(aa.chain_name); });
   for (ModRes& modres : st.mod_residues)
     update(modres.chain_name);
+  for (SeqAdv& adv : st.seqadv)
+    update(adv.chain_name);
   for (RefinementInfo& ri : st.meta.refinement)
     for (TlsGroup& tls : ri.tls_groups)
       for (TlsGroup::Selection& sel : tls.selections)
@@ -233,6 +235,9 @@ inline void rename_residues(Structure& st, const std::string& old_name,
         member.label_comp_id = new_name;
   for (ModRes& modres : st.mod_residues)
     update(modres.res_id);
+  for (SeqAdv& adv : st.seqadv)
+    if (adv.mon_id == old_name)
+      adv.mon_id = new_name;
   for (Entity& ent : st.entities)
     for (std::string& mon_ids : ent.full_sequence)
       for (size_t start = 0;;) {

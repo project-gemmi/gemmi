@@ -148,6 +148,7 @@ void add_mol(nb::module_& m) {
     .def_rw("entities", &Structure::entities)
     .def_rw("connections", &Structure::connections)
     .def_rw("cispeps", &Structure::cispeps, nb::rv_policy::copy)
+    .def_rw("seqadv", &Structure::seqadv)
     .def_rw("mod_residues", &Structure::mod_residues, nb::rv_policy::copy)
     .def_rw("sites", &Structure::sites)
     .def_rw("helices", &Structure::helices)

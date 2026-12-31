@@ -380,6 +380,7 @@ endif()
 
 add_executable(cpptest EXCLUDE_FROM_ALL
                tests/main.cpp tests/cif.cpp tests/ace_graph.cpp tests/dssp.cpp
+               tests/seqadv.cpp
                tests/windowsh.cpp tests/ddl_item_linked.cpp tests/ddl_linked_group.cpp)
 target_compile_definitions(cpptest PRIVATE USE_STD_SNPRINTF=1)
 target_link_libraries(cpptest PRIVATE gemmi_cpp)
