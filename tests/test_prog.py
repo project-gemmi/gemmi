@@ -1,5 +1,7 @@
 #!/usr/bin/env python
 
+import cmath
+import math
 import os
 import shlex
 import shutil
@@ -249,6 +251,43 @@ ATOM 1 C CA ALA A 1 %s 2.0 3.0 1.0 20.0 A 1
             with self.assertRaises(subprocess.CalledProcessError):
                 subprocess.check_output([GEMMI_PROGRAM, 'set', '--shift=1 0 0',
                                          inp, out], stderr=subprocess.STDOUT)
+
+    @unittest.skipIf(gemmi is None, "gemmi module not found.")
+    def test_map2sf_base_negative_l(self):
+        # With --base, F and phi are calculated for the reflections of
+        # the base file. In P 31 the reciprocal ASU includes l < 0.
+        grid = gemmi.FloatGrid(16, 16, 24)
+        grid.set_unit_cell(gemmi.UnitCell(30, 30, 40, 90, 90, 120))
+        grid.spacegroup = gemmi.SpaceGroup('P 31')
+        for p in grid:
+            p.value = math.sin(0.3 * p.u + 0.7 * p.v * p.v + 1.1 * p.w)
+        ccp4 = gemmi.Ccp4Map()
+        ccp4.grid = grid
+        ccp4.update_ccp4_header()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            map_path = os.path.join(tmp_dir, 'in.ccp4')
+            ref_path = os.path.join(tmp_dir, 'ref.mtz')
+            out_path = os.path.join(tmp_dir, 'out.mtz')
+            ccp4.write_ccp4_map(map_path)
+            # without --base: reflections of the ASU
+            subprocess.check_output([GEMMI_PROGRAM, 'map2sf', map_path,
+                                     ref_path, 'F', 'PHI'],
+                                    stderr=subprocess.STDOUT)
+            subprocess.check_output([GEMMI_PROGRAM, 'map2sf',
+                                     '--base=' + ref_path, map_path,
+                                     out_path, 'FB', 'PHIB'],
+                                    stderr=subprocess.STDOUT)
+            mtz = gemmi.read_mtz_file(out_path)
+        columns = [mtz.column_with_label(label)
+                   for label in ('L', 'F', 'PHI', 'FB', 'PHIB')]
+        n_negative_l = 0
+        for l_index, f, phi, fb, phib in zip(*columns):
+            if l_index < 0:
+                n_negative_l += 1
+            z = cmath.rect(f, math.radians(phi))
+            zb = cmath.rect(fb, math.radians(phib))
+            self.assertLess(abs(z - zb), 1e-4 * max(1., abs(z)))
+        self.assertGreater(n_negative_l, 0)
 
 if __name__ == '__main__':
     unittest.main()

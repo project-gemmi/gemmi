@@ -97,7 +97,8 @@ void transform_map_to_sf(OptParser& p) {
         int h = (int) mtz.data[offset + 0];
         int k = (int) mtz.data[offset + 1];
         int l = (int) mtz.data[offset + 2];
-        std::complex<float> v = hkl.get_value(h, k, l);
+        // hkl stores only l >= 0 (half_l); for l < 0 take the Friedel mate
+        std::complex<float> v = hkl.get_value_by_hkl({{h, k, l}});
         mtz.data[offset + f_idx] = (float) std::abs(v);
         mtz.data[offset + f_idx + 1] = (float) gemmi::phase_in_angles(v);
       }
