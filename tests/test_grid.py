@@ -323,6 +323,24 @@ class TestCcp4Map(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_write_unsupported_mode(self):
+        m = gemmi.Ccp4Map()
+        m.grid = gemmi.FloatGrid(4, 4, 4)
+        m.grid.unit_cell = gemmi.UnitCell(10, 10, 10, 90, 90, 90)
+        m.grid.spacegroup = gemmi.SpaceGroup('P 1')
+        m.update_ccp4_header(2, True)
+        m.set_header_i32(4, 12)  # MODE 12 can be read, but not written
+        path = get_path_for_tempfile(suffix='.ccp4')
+        try:
+            with open(path, 'wb') as f:
+                f.write(b'old content')
+            with self.assertRaises(RuntimeError):
+                m.write_ccp4_map(path)
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), b'old content')  # not truncated
+        finally:
+            os.remove(path)
+
     def test_dsn6_invalid_grid_size(self):
         words = [0] * 256
         words[0:3] = [-2, 0, 0]       # origin
