@@ -385,6 +385,8 @@ template<typename Rule> struct CheckAction : pegtl::nothing<Rule> {};
 
 // In memory, match a run of simple loop values during syntax checks.
 // Buffered inputs need the discard after each value to reclaim space.
+// This relies on CheckAction having no apply() for loop_value: values matched
+// here as a batch would silently bypass an action that counts or records them.
 template<> struct CheckAction<rules::loop_value> : pegtl::nothing<rules::loop_value> {
   template<typename Rule, pegtl::apply_mode A, pegtl::rewind_mode M,
            template<typename...> class Action, template<typename...> class Control,
@@ -394,7 +396,8 @@ template<> struct CheckAction<rules::loop_value> : pegtl::nothing<rules::loop_va
     const char* end = in.end();
     if (start != end && char_table(*start) == 1) {
       const char* p = start;
-      // Vectorizable subset of ordinary_char and ws_char.
+      // Vectorizable subset of ordinary_char and ws_char. '\t' and '\r' are
+      // deliberately left out; they end this loop and the next one handles them.
       while (end - p >= 32) {
         unsigned char special = 0;
         for (int i = 0; i != 32; ++i) {
